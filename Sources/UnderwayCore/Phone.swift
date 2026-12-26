@@ -1,13 +1,10 @@
 import CryptoKit
 import Foundation
 
-// What the Mac and the phone say to each other. Both apps compile this file.
+// The card on the phone, and when it changes. Both apps compile this file.
 
-/// Seals everything that leaves either device. Apple carries the card and can't read it.
+/// Seals the card, so Apple carries it and can't read it.
 public struct Seal: Sendable {
-    /// Keeps a message meant for one side from being played back at the other.
-    public enum Lane: String, Sendable { case card, toMac, toPhone }
-
     private let key: SymmetricKey
     public let text: String
 
@@ -21,12 +18,12 @@ public struct Seal: Sendable {
         text = key.withUnsafeBytes { Data($0) }.base64EncodedString()
     }
 
-    public func close(_ value: some Encodable, _ lane: Lane) throws -> Data {
-        guard let box = try AES.GCM.seal(JSONEncoder().encode(value), using: key, authenticating: Data(lane.rawValue.utf8)).combined else { throw CocoaError(.coderInvalidValue) }
+    public func close(_ value: some Encodable) throws -> Data {
+        guard let box = try AES.GCM.seal(JSONEncoder().encode(value), using: key).combined else { throw CocoaError(.coderInvalidValue) }
         return box
     }
-    public func open<T: Decodable>(_ type: T.Type, from data: Data, _ lane: Lane) throws -> T {
-        try JSONDecoder().decode(type, from: AES.GCM.open(.init(combined: data), using: key, authenticating: Data(lane.rawValue.utf8)))
+    public func open<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        try JSONDecoder().decode(type, from: AES.GCM.open(.init(combined: data), using: key))
     }
 }
 
@@ -69,36 +66,6 @@ public struct Card: Codable, Hashable, Sendable {
         // Too long to press with confidence on a small card: the app has the room.
         if options.contains(where: { $0.count > 60 }) { options = [] }
         recommended = open?.recommended
-    }
-}
-
-/// Phone to Mac.
-public struct Note: Codable, Sendable {
-    public enum Kind: Codable, Sendable {
-        case fetch
-        case register(start: String?, card: String?, isTrial: Bool)
-        case answer(work: String, question: String, option: String)
-        case picture(work: String)
-        /// A card, by its token, left the screen.
-        case vanished(card: String)
-        /// The person asked for the card back, or to be without it today.
-        case hide(Bool)
-    }
-    public var kind: Kind
-    public var time: Date
-    public init(_ kind: Kind, time: Date = Date()) { (self.kind, self.time) = (kind, time) }
-    public func isFresh(at now: Date) -> Bool { abs(now.timeIntervalSince(time)) < 300 }
-}
-
-/// Mac to phone.
-public struct Reply: Codable, Sendable {
-    public var work: [Work]
-    public var isHidden: Bool
-    /// False when the question had already been settled.
-    public var accepted: Bool
-    public var picture: Data?
-    public init(work: [Work], isHidden: Bool, accepted: Bool = true, picture: Data? = nil) {
-        (self.work, self.isHidden, self.accepted, self.picture) = (work, isHidden, accepted, picture)
     }
 }
 

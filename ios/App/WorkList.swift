@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WorkList: View {
-    let desk: Desk
+    let model: Model
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -9,12 +9,12 @@ struct WorkList: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    if desk.reach == .unreachable, !desk.work.isEmpty {
-                        Label("Can’t reach your Mac. This may be out of date.", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
+                    if model.reach == .offline, !model.work.isEmpty {
+                        Label("Offline. This may be out of date.", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ForEach(desk.work) { work in
+                    ForEach(model.work) { work in
                         Group {
-                            if work.state == .needsYou, let question = work.question { Ask(desk: desk, work: work, question: question) } else { Row(work: work) }
+                            if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) } else { Row(work: work) }
                         }
                         .transition(.opacity)
                     }
@@ -22,44 +22,43 @@ struct WorkList: View {
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 .frame(maxWidth: 600).frame(maxWidth: .infinity)
             }
-            .overlay { if desk.work.isEmpty { Nothing(desk: desk) } }
+            .overlay { if model.work.isEmpty { Nothing(model: model) } }
             .background(.black)
             .navigationTitle("Underway")
             .toolbar {
-                if desk.reach == .fine {
+                if model.reach == .fine {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !desk.isHidden } set: { desk.showCard($0) })
+                            Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !model.isHidden } set: { model.showCard($0) })
                         } label: { Label("Options", systemImage: "ellipsis") }
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if desk.isHidden, desk.reach == .fine {
-                    Button("Show the card again") { desk.showCard(true) }.buttonStyle(.glass).controlSize(.large).padding(.bottom, 8)
+                if model.isHidden, model.reach == .fine {
+                    Button("Show the card again") { model.showCard(true) }.buttonStyle(.glass).controlSize(.large).padding(.bottom, 8)
                 }
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: desk.work)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
         // The only two touches: an answer landed, or it didn't.
-        .sensoryFeedback(.success, trigger: desk.landed)
-        .sensoryFeedback(.error, trigger: desk.failed)
-        .task(id: phase == .active) { if phase == .active { await desk.follow() } }
+        .sensoryFeedback(.success, trigger: model.landed)
+        .sensoryFeedback(.error, trigger: model.failed)
+        .task(id: phase == .active) { if phase == .active { await model.follow() } }
     }
 }
 
 private struct Nothing: View {
-    let desk: Desk
+    let model: Model
     var body: some View {
-        switch desk.reach {
+        switch model.reach {
         case .looking: ProgressView()
         case .fine: ContentUnavailableView("Nothing under way", systemImage: "circle.dashed", description: Text("Work appears here when an agent starts it."))
-        case .notConnected: ContentUnavailableView("Connect your Mac", systemImage: "qrcode.viewfinder",
-            description: Text("On your Mac, right-click Underway at the top of the screen and choose Connect iPhone. Then point this iPhone’s camera at the code."))
-        case .refused: ContentUnavailableView("Connect again", systemImage: "qrcode.viewfinder",
-            description: Text("Your Mac no longer knows this iPhone. Choose Connect iPhone there and scan the new code."))
-        case .unreachable: ContentUnavailableView("Can’t reach your Mac", systemImage: "wifi.slash",
-            description: Text("Check that your Mac is awake and Tailscale is on, here and there."))
+        case .noMac: ContentUnavailableView("Waiting for your Mac", systemImage: "macbook.and.iphone",
+            description: Text("Open Underway on a Mac that uses the same Apple Account. The two find each other through iCloud."))
+        case .noAccount: ContentUnavailableView("Sign in to iCloud", systemImage: "icloud.slash",
+            description: Text("Underway reaches your Mac through iCloud. Sign in on this iPhone with the same Apple Account."))
+        case .offline: ContentUnavailableView("Can’t reach iCloud", systemImage: "wifi.slash", description: Text("Check your connection. Underway keeps trying."))
         }
     }
 }
@@ -87,7 +86,7 @@ private struct Row: View {
 
 /// Everything needed to decide, as on the Mac.
 private struct Ask: View {
-    let desk: Desk
+    let model: Model
     let work: Work
     let question: Work.Question
 
@@ -102,13 +101,13 @@ private struct Ask: View {
                 if let why = question.why { Text(why).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true) }
             }
             .accessibilityElement(children: .combine)
-            if let picture = desk.pictures[question.id] {
+            if let picture = model.pictures[question.id] {
                 Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 420).clipShape(.rect(cornerRadius: 14, style: .continuous)).accessibilityLabel("Picture")
             }
             VStack(spacing: 9) {
                 ForEach(question.options, id: \.label) { option in
                     let isPick = option.label == question.recommended
-                    Button { desk.answer(work, option.label) } label: {
+                    Button { model.answer(work, option.label) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(option.label).font(.headline)
@@ -118,12 +117,14 @@ private struct Ask: View {
                         }
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(Choice(isPick: isPick, isSending: desk.sending == option.label))
-                    .disabled(desk.sending != nil)
+                    .buttonStyle(Choice(isPick: isPick, isSending: model.sending?.option == option.label && model.sending?.question == question.id))
+                    .disabled(model.sending != nil)
+                }
+                if model.isWaitingForMac, model.sending?.question == question.id {
+                    Text("Sent. Your Mac takes it when it’s awake.").font(.subheadline).foregroundStyle(.white.opacity(0.65)).padding(.top, 4)
                 }
             }
         }
-        .task(id: question.id) { await desk.loadPicture(work) }
     }
 }
 

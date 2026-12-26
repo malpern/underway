@@ -79,7 +79,6 @@ struct IslandView: View {
 
 private struct AppMenu: View {
     var body: some View {
-        if let link = Pairing.link { Button(link.isPaired ? "Connect Another iPhone…" : "Connect iPhone…") { Pairing.show() } }
         Button("About Underway") { About.show() }
         Button("Quit Underway") { NSApp.terminate(nil) }
     }

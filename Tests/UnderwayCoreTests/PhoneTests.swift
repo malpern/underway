@@ -13,10 +13,9 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
 
 @Test func onlyTheOtherSideWithTheKeyCanRead() throws {
     let seal = Seal(), card = try #require(Card([work("Secret plan", at: start)], now: start))
-    let box = try seal.close(card, .card)
-    #expect(try #require(Seal(text: seal.text)).open(Card.self, from: box, .card) == card)
-    #expect(throws: (any Error).self) { try Seal().open(Card.self, from: box, .card) }
-    #expect(throws: (any Error).self) { try seal.open(Card.self, from: box, .toMac) }
+    let box = try seal.close(card)
+    #expect(try #require(Seal(text: seal.text)).open(Card.self, from: box) == card)
+    #expect(throws: (any Error).self) { try Seal().open(Card.self, from: box) }
 }
 
 @Test func theBiggestCardFitsWhatAppleAllows() throws {
@@ -24,7 +23,7 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     var one = work(long, .needsYou, at: start)
     one.steps = Array(repeating: long, count: 30)
     one.question = .init(id: UUID().uuidString, text: long, why: long, options: (0..<3).map { .init("\($0)" + String(repeating: "🙂", count: 58), long) }, recommended: nil)
-    let box = try Seal().close(try #require(Card([one], now: start)), .card)
+    let box = try Seal().close(try #require(Card([one], now: start)))
     #expect(box.base64EncodedString().utf8.count < 3700)
 }
 
@@ -88,40 +87,42 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(Card([work("A", .needsYou, at: start)], now: start + 80000) != nil)
 }
 
-@MainActor @Test func onlyAPairedPhoneIsHeard() throws {
+private actor FakeMail: Mailbox {
+    var waiting: [Letter] = [], left: [String: Letter] = [:], removed: [String] = []
+    func drop(_ name: String, _ value: some Encodable & Sendable) throws { waiting.append(Letter(name, try JSONEncoder().encode(value))) }
+    func news() -> [Letter] { defer { waiting = [] }; return waiting }
+    func leave(_ letter: Letter) { left[letter.name] = letter }
+    func remove(_ names: [String]) { removed += names }
+}
+
+@MainActor @Test func anAnswerFromThePhoneCountsOnceAndOnlyIfItWasOffered() async throws {
     let home = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: home) }
-    let store = Store(folder: home.appending(path: "work", directoryHint: .isDirectory))
+    let store = Store(folder: home.appending(path: "work", directoryHint: .isDirectory)), mail = FakeMail()
     _ = try store.start("A")
-    let asked = try store.ask("A", "Which?", options: [.init("Go", "it goes"), .init("Stay", "it stays")])
-    let question = try #require(asked.question?.id)
-    let setup = home.appending(path: "setup.json")
-    // Any free port, and no push keys, so nothing can be sent.
-    try Data(#"{"address":"https://mac.test","port":0,"team":"T","topic":"t"}"#.utf8).write(to: setup)
-    let link = try #require(PhoneLink(board: Board(store: store, tell: { _ in }), store: store, environment: ["UNDERWAY_PHONE": setup.path]))
-    func say(_ kind: Note.Kind, _ seal: Seal, at time: Date = Date()) throws -> Reply? {
-        try link.hear(seal.close(Note(kind, time: time), .toMac)).map { try seal.open(Reply.self, from: $0, .toPhone) }
-    }
-    #expect(try say(.fetch, Seal()) == nil && !link.isPaired)
-
-    let url = try #require(link.makeOffer()), code = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-    let key = try #require(code.first { $0.name == "key" }?.value)
-    let phone = try #require(Seal(text: key))
-    #expect(try say(.fetch, phone, at: Date() - 3600) == nil && !link.isPaired)
-    #expect(try say(.fetch, phone)?.work.map(\.title) == ["A"] && link.isPaired && link.offer == nil)
+    let question = try #require(store.ask("A", "Which?", options: [.init("Go", "it goes"), .init("Stay", "it stays")]).question?.id)
+    let board = Board(store: store, tell: { _ in })
+    board.reload()
+    // No push keys, so nothing can be sent.
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: board, store: store, mail: mail)
     let saved = home.appending(path: "phone.json").path
     #expect(try FileManager.default.attributesOfItem(atPath: saved)[.posixPermissions] as? Int == 0o600)
 
-    #expect(try say(.answer(work: "A", question: question, option: "Delete everything"), phone)?.accepted == false)
+    try await mail.drop(Letter.answer("1"), Answer(work: "A", question: question, option: "Delete everything"))
+    try await mail.drop(Letter.answer("2"), Answer(work: "A", question: "another", option: "Go"))
+    await link.look()
     #expect(try store.find("A").state == .needsYou)
-    #expect(try say(.answer(work: "A", question: question, option: "Stay"), phone)?.accepted == true)
-    #expect(try store.find("A").question?.answer == "Stay")
-    #expect(try say(.answer(work: "A", question: question, option: "Go"), phone)?.accepted == false)
-}
+    #expect(await mail.left[Letter.desk]?.read(Desk.self)?.work.first?.question?.id == question)
 
-@Test func aRequestIsReadOnlyWhenAllOfItHasCome() {
-    let request = "POST / HTTP/1.1\r\nHost: x\r\ncontent-LENGTH: 5\r\n\r\nhel"
-    #expect(PhoneLink.body(of: Data(request.utf8)) == nil)
-    #expect(PhoneLink.body(of: Data((request + "lo").utf8)) == Data("hello".utf8))
-    #expect(PhoneLink.body(of: Data("POST / HTTP/1.1\r\nContent-Length: -4\r\n\r\nhey".utf8)) == nil)
+    try await mail.drop(Letter.answer(question), Answer(work: "A", question: question, option: "Stay"))
+    try await mail.drop(Letter.answer(question), Answer(work: "A", question: question, option: "Go"))
+    await link.look()
+    #expect(try store.find("A").question?.answer == "Stay")
+    #expect(await mail.removed.contains(Letter.answer(question)))
+    #expect(await mail.left[Letter.desk]?.read(Desk.self)?.work.first?.state == .working)
+
+    var handset = Handset(); (handset.isHidden, handset.chosen) = (true, Date())
+    try await mail.drop(Letter.handset, handset)
+    await link.look()
+    #expect(await mail.left[Letter.desk]?.read(Desk.self)?.isHidden == true)
 }
