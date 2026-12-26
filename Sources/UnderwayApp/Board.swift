@@ -46,7 +46,7 @@ final class Board {
         work = fresh
         if work.isEmpty { set(open: false) }
         if let announced, !work.contains(where: { $0.id == announced }) { self.announced = nil }
-        if let news, loaded || news.state == .needsYou, !(isOpen && announced == nil) { announce(news) }
+        if let news, loaded || news.state == .needsYou, !(isOpen && announced == nil && (pointerInside || keyed != nil)) { announce(news) }
         loaded = true
     }
 
@@ -119,6 +119,7 @@ final class Board {
             self.set(open: false)
             // Finished work leaves once it has been looked at, not before.
             try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
             self.announced = nil
             try? self.store.clear(seen: seen)
         }

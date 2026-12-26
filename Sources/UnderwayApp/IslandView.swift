@@ -23,7 +23,7 @@ struct IslandView: View {
                 .shadow(color: .black.opacity(open ? 0.32 : 0), radius: 16, y: 8)
                 // Keeps its shape on a black menu bar or a dark window. A notch is already black.
                 .overlay { if layout.notch == nil || open { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1).padding(.top, -1) } }
-            Group {
+            ZStack(alignment: .top) {
                 if open {
                     Expanded(board: board, topInset: layout.topInset)
                         .fixedSize(horizontal: false, vertical: true)
@@ -34,10 +34,10 @@ struct IslandView: View {
                         .transition(arrival)
                 }
             }
-            .frame(width: size.width, alignment: .top)
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .clipShape(shape)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
-        .clipShape(shape.inset(by: open ? -IslandLayout.shadow : 0))
         .contentShape(shape)
         .onTapGesture { if !board.isOpen { board.openByHand() } }
         .gesture(DragGesture(minimumDistance: 5).onChanged { _ in drag() }.onEnded { _ in grabbed = nil })
@@ -200,7 +200,7 @@ private struct Ask: View {
                                     Text(option.label).font(.system(size: 13, weight: .semibold))
                                     if isPick { Text("Recommended").font(.system(size: 11, weight: .medium)).opacity(0.68) }
                                 }
-                                Text(option.result).font(.system(size: 12)).opacity(isPick ? 0.8 : 0.72).lineLimit(2)
+                                Text(option.result.prefix(1).uppercased() + option.result.dropFirst()).font(.system(size: 12)).opacity(isPick ? 0.8 : 0.72).lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
@@ -229,6 +229,8 @@ private struct Picture: View {
                         .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain).help("Open full size").accessibilityLabel("Picture. Opens full size.")
+            } else {
+                Color.clear.frame(height: 0)
             }
         }
         .task(id: url) { image = NSImage(contentsOf: url) }

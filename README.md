@@ -1,0 +1,51 @@
+<img src="docs/icon.png" width="128" alt="">
+
+# Underway
+
+See what your agents are doing, and when they need you.
+
+Underway puts a small island at the top of your Mac's screen, around the notch or on the menu bar. Any agent that can run a command, such as Claude Code or Codex, can show its progress there and ask you a question. An iPhone version is planned.
+
+<img src="docs/steps.png" width="444" alt="A piece of work called New checkout, on step 2 of 4, Test"> <img src="docs/ask.png" width="444" alt="A question with two choices, each saying what happens, one of them recommended">
+
+- **Black and white while work goes on.** Amber means it needs you. Green means it's ready.
+- **No made-up percentages.** The ring has one part for each step. The step under way glows, and work that goes quiet for ten minutes says so.
+- **Questions you can decide on.** Why it matters, what each choice leads to, which one the agent recommends, and a picture if it helps.
+- **It stays out of the way.** It opens by itself only for a question, a problem or a finish, and disappears when there is no work.
+
+## Install
+
+You need macOS 27 and Xcode 27. There is no download yet.
+
+```sh
+git clone https://github.com/malpern/underway && cd underway && scripts/install
+```
+
+This tests and builds the app, puts it in Applications, and puts the `underway` command in `~/.local/bin`.
+
+## Use it
+
+Point at the island to open it, or press **⌃⌥U** from any app. Then **1**, **2** or **3** answers a question and **Esc** closes it. Without a notch, drag it along the menu bar to where you want it. Right-click for more.
+
+## For agents
+
+```sh
+underway start  "New checkout" --steps "Build,Test,Review,Ship" --agent Claude
+underway update "New checkout" "Running the full test suite" --step Test
+underway ask    "New checkout" "Keep guest checkout?" \
+                --why "One in five orders use it, but guests can't see their order history." \
+                --option "Keep it: nothing changes for guests" \
+                --option "Ask for an email: they can find their order later" \
+                --recommend "Ask for an email"
+underway done   "New checkout" "Live, and ready to try"
+```
+
+`ask` waits and prints the chosen answer. Run `underway help` for the rest. To have your agents use it, add this to your `CLAUDE.md` or `AGENTS.md`:
+
+> Show work that takes more than a minute or two with `underway` (run `underway help` once). `update` lines may be technical. Write `ask`, `stuck` and `done` for a product owner: plain words about the product. Ask only what they alone can decide.
+
+## How it works
+
+Each piece of work is one small file in `~/Library/Application Support/Underway/work`. The command writes it and the app watches the folder. Nothing leaves your Mac.
+
+`swift test` runs the tests. MIT license.

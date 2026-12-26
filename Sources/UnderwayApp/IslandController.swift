@@ -29,19 +29,37 @@ final class IslandController {
         override func keyDown(with event: NSEvent) { if onKey?(event) != true { super.keyDown(with: event) } }
     }
 
-    /// Follows the pointer without being the active app, and takes the first click.
     private final class Host: NSHostingView<IslandView> {
-        var onPointer: ((CGPoint?) -> Void)?
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    /// Holds the drawing at one size, by the middle of its top edge, while the window
+    /// changes around it. So a resize never moves what is drawn. Also follows the
+    /// pointer without being the active app.
+    private final class Stage: NSView {
+        let host: Host
+        var onPointer: ((CGPoint?) -> Void)?
+
+        init(_ host: Host) {
+            self.host = host
+            super.init(frame: .zero)
+            addSubview(host)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            let fixed = CGSize(width: IslandLayout.openWidth + 2 * IslandLayout.shadow, height: 1200)
+            host.frame = CGRect(x: (size.width - fixed.width) / 2, y: size.height - fixed.height, width: fixed.width, height: fixed.height)
+        }
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            trackingAreas.filter { $0.owner === self && $0.userInfo?["island"] != nil }.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
-                                           owner: self, userInfo: ["island": true]))
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect], owner: self))
         }
-        override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); onPointer?(event.locationInWindow) }
-        override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); onPointer?(event.locationInWindow) }
-        override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); onPointer?(nil) }
+        override func mouseEntered(with event: NSEvent) { onPointer?(event.locationInWindow) }
+        override func mouseMoved(with event: NSEvent) { onPointer?(event.locationInWindow) }
+        override func mouseExited(with event: NSEvent) { onPointer?(nil) }
     }
 
     private let board: Board
@@ -65,8 +83,9 @@ final class IslandController {
         panel.setAccessibilityLabel("Underway")
         let host = Host(rootView: IslandView(board: board, layout: layout))
         host.sizingOptions = []
-        host.onPointer = { [weak self] point in self?.pointer(at: point) }
-        panel.contentView = host
+        let stage = Stage(host)
+        stage.onPointer = { [weak self] point in self?.pointer(at: point) }
+        panel.contentView = stage
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.place() }
         }

@@ -22,7 +22,7 @@ public struct Command: Sendable {
                       [--recommend "Ask first"] [--picture /path/to/screenshot.png]
       underway wait   "Pack fix"            wait again for an answer
       underway stuck  "Pack fix" "TestFlight refused the build"
-      underway done   "Pack fix" "On your Mini, ready to try"
+      underway done   "Pack fix" "Ready to try"
       underway remove "Pack fix"
       underway list
 
