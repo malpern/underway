@@ -21,7 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { Task { await phone?.look() } }
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        phoneLog.notice("Nudged by iCloud")
+        Task { await phone?.look() }
+    }
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) { phoneLog.notice("iCloud will say when the phone has news") }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        phoneLog.error("iCloud can't say when the phone has news, so it is asked now and then: \(error, privacy: .public)")
+    }
 
     /// Opening the app by hand has to show something, even with no work running.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

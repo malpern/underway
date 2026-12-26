@@ -82,6 +82,17 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(phone.isHidden(at: start + 1))
 }
 
+@Test func aFinishIsShownBrieflyThenTheWorkStillRunning() {
+    let done = work("Done", .done, at: start), busy = work("Busy", at: start)
+    var phone = paired()
+    guard case .start(let first) = phone.next([done, busy], now: start + 10) else { Issue.record("running work didn't start a card"); return }
+    #expect(first.title == "Done" && first.others == 1)
+    phone.cardToken = "c"
+    guard case .update(let later, _) = phone.next([done, busy], now: start + 400) else { Issue.record("the finish stayed"); return }
+    #expect(later.title == "Busy" && later.others == 0)
+    #expect(phone.next([done, busy], now: start + 1500) != .end)
+}
+
 @Test func workThatDiedDoesNotHoldTheCard() {
     #expect(Card([work("A", at: start)], now: start + 8000) == nil)
     #expect(Card([work("A", .needsYou, at: start)], now: start + 80000) != nil)

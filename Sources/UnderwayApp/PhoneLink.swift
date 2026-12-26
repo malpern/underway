@@ -2,8 +2,12 @@ import CryptoKit
 import Foundation
 import ImageIO
 import Observation
+import os
 import UniformTypeIdentifiers
 import UnderwayCore
+
+/// `log show --predicate 'subsystem == "com.malpern.Underway"'`
+let phoneLog = Logger(subsystem: "com.malpern.Underway", category: "phone")
 
 /// Keeps the person's iPhone up to date, and takes its answers. The two meet in iCloud; the card goes through Apple's push.
 /// Off until `~/.config/underway/phone.json` names the push keys to use.
@@ -93,7 +97,7 @@ final class PhoneLink {
                 for letter in letters { hear(letter, now) }
                 try await mail.remove(letters.map(\.name).filter { $0.hasPrefix("answer-") })
                 lookedAt = now
-            } catch { NSLog("Underway: iCloud can't be read (%@)", "\(error)") }
+            } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
         } while lookAgain
         send()
         await share()
@@ -137,7 +141,7 @@ final class PhoneLink {
             let over = pictures.subtracting(asked.keys)
             try await mail.remove(over.map(Letter.picture))
             pictures.subtract(over)
-        } catch { NSLog("Underway: iCloud can't be written (%@)", "\(error)") }
+        } catch { phoneLog.error("iCloud can\'t be written: \(error, privacy: .public)") }
     }
 
     private static func small(_ url: URL) -> Data? {
@@ -158,6 +162,7 @@ final class PhoneLink {
         save()
         Task {
             let status = await post(push, now)
+            phoneLog.notice("Card \(push.name, privacy: .public): \(status, privacy: .public)")
             isSending = false
             switch (push, status) {
             case (.end, 200), (.end, 410): endedCard = phone.cardToken; phone.forget()
@@ -166,7 +171,7 @@ final class PhoneLink {
             case (.update, 410): phone.hide(true, now: now)
             case (.start, 410): phone.startToken = nil; phone.forget()
             default:
-                NSLog("Underway: the phone's card was not sent (%d)", status)
+                phoneLog.error("The card was not sent: \(status, privacy: .public)")
                 phone.failed(push)
                 retryAfter = now + 60
             }

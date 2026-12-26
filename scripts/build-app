@@ -14,9 +14,19 @@ cp $bin/underway-cli $app/Contents/Helpers/underway
 xcrun actool App/AppIcon.icon --compile $app/Contents/Resources --app-icon AppIcon --platform macosx \
   --minimum-deployment-target 27.0 --output-partial-info-plist build/icon.plist --errors --warnings >&2
 identities=$(security find-identity -v -p codesigning)
-identity=${UNDERWAY_IDENTITY:-$(print -r -- $identities | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}
-for part in $app/Contents/Helpers/underway $app; do
-  codesign --force --options runtime --sign "${identity:--}" $part >&2
-done
+kind="Developer ID Application" place=Production push=production profile=~/.config/underway/live.provisionprofile
+# UNDERWAY_TRIAL=1 meets the iPhone app that Xcode installs, which has its own iCloud and push.
+[[ -n ${UNDERWAY_TRIAL:-} ]] && kind="Apple Development" place=Development push=development profile=~/.config/underway/trial.provisionprofile
+identity=${UNDERWAY_IDENTITY:-$(print -r -- $identities | sed -n "s/.*\"\($kind: .*\)\"/\1/p" | head -1)}
+extra=()
+# iCloud needs a profile from Apple. Without one the app works the same, only without the iPhone.
+if [[ -n $identity && -f $profile ]]; then
+  cp $profile $app/Contents/embedded.provisionprofile
+  team=$(security cms -D -i $profile 2>/dev/null | plutil -extract TeamIdentifier.0 raw -)
+  sed "s/TEAM/$team/g; s/PLACE/$place/; s/PUSH/$push/" App/Underway.entitlements > build/Underway.entitlements
+  extra=(--entitlements build/Underway.entitlements)
+fi
+codesign --force --options runtime --sign "${identity:--}" $app/Contents/Helpers/underway >&2
+codesign --force --options runtime $extra --sign "${identity:--}" $app >&2
 codesign --verify --deep --strict $app
 print ${app:A}

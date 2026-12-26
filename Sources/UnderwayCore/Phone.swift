@@ -39,15 +39,20 @@ public struct Card: Codable, Hashable, Sendable {
     /// Set once it is finished.
     public var took: String?
     public var others: Int
+    public var isAllDone: Bool
     public var question: String?
     public var options: [String]
     public var recommended: String?
 
     /// Work silent for this long is taken for dead, so it doesn't hold the card up all day.
     static let forgotten: TimeInterval = 7200
+    /// How long a finish is shown before giving way to work still running.
+    static let news: TimeInterval = 300
 
     public init?(_ all: [Work], now: Date) {
-        let live = all.filter { $0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten }
+        var live = all.filter { $0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten }
+        let isBusy = live.contains { $0.state != .done }
+        live.removeAll { isBusy && $0.state == .done && now.timeIntervalSince($0.updated) > Self.news }
         guard let lead = live.first else { return nil }
         // Apple allows four kilobytes in all, sealed.
         func cut(_ text: String, _ most: Int) -> String { text.count > most ? text.prefix(most - 1) + "…" : text }
@@ -60,6 +65,7 @@ public struct Card: Codable, Hashable, Sendable {
         started = lead.started
         took = lead.state == .done ? lead.elapsed(at: now) : nil
         others = live.count - 1
+        isAllDone = !isBusy
         let open = lead.state == .needsYou ? lead.question : nil
         question = open?.id
         options = open?.options.map(\.label) ?? []
@@ -72,7 +78,9 @@ public struct Card: Codable, Hashable, Sendable {
 /// Decides what the phone is sent, and when. Never anything that disturbs: a card is
 /// started with an empty alert, because Apple drops a start without one, and changes have none.
 public struct PhoneCard: Codable, Equatable, Sendable {
-    public enum Push: Equatable, Sendable { case start(Card), update(Card, soon: Bool), end }
+    public enum Push: Equatable, Sendable { case start(Card), update(Card, soon: Bool), end
+        public var name: String { switch self { case .start: "started"; case .update: "changed"; case .end: "ended" } }
+    }
 
     public var startToken: String?
     public var cardToken: String?
@@ -112,7 +120,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     public mutating func next(_ work: [Work], now: Date) -> Push? {
         guard startToken != nil, !isHidden(at: now) else { return nil }
         let card = Card(work, now: now)
-        let isResting = card == nil || card?.state == .done
+        let isResting = card?.isAllDone ?? true
         restingSince = isResting ? restingSince ?? now : nil
         guard let started else {
             guard let card, !isResting else { return nil }
