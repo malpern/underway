@@ -20,6 +20,7 @@ enum About {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.setContentSize(window.contentViewController?.view.fittingSize ?? .zero)
         window.center()
         return window
     }

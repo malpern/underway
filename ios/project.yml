@@ -15,7 +15,7 @@ targets:
   UnderwayPhone:
     type: application
     platform: iOS
-    sources: [App, Shared, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../App/AppIcon.icon }]
+    sources: [App, Shared, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
     dependencies: [{ target: UnderwayCard }]
     info:
       path: App/Info.generated.plist
@@ -28,6 +28,7 @@ targets:
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes: [{ CFBundleURLName: com.malpern.UnderwayPhone, CFBundleURLSchemes: [underway] }]
     entitlements:
       path: App/Underway.generated.entitlements
       properties:
@@ -40,7 +41,7 @@ targets:
   UnderwayCard:
     type: app-extension
     platform: iOS
-    sources: [Card, Shared, { path: ../Sources/UnderwayCore/Work.swift }]
+    sources: [Card, Shared, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayApp/Look.swift }]
     info:
       path: Card/Info.generated.plist
       properties:

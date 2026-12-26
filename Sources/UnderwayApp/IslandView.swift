@@ -1,13 +1,6 @@
 import UnderwayCore
 import SwiftUI
 
-/// Black and white while work goes on. Color only ever means something:
-/// amber needs the person, green is ready.
-enum Tint {
-    static let amber = Color(red: 1, green: 0.70, blue: 0.25)
-    static let green = Color(red: 0.30, green: 0.84, blue: 0.53)
-}
-
 struct IslandView: View {
     let board: Board
     let layout: IslandLayout
@@ -86,6 +79,7 @@ struct IslandView: View {
 
 private struct AppMenu: View {
     var body: some View {
+        if let link = Pairing.link { Button(link.isPaired ? "Connect Another iPhone…" : "Connect iPhone…") { Pairing.show() } }
         Button("About Underway") { About.show() }
         Button("Quit Underway") { NSApp.terminate(nil) }
     }
@@ -421,19 +415,6 @@ struct Ring: View {
                 }
             }
             .padding(width / 2)
-        }
-    }
-
-    private struct Arc: Shape {
-        let index: Int, count: Int
-        let isOpenEnded: Bool
-        func path(in rect: CGRect) -> Path {
-            let slice = 360 / Double(count)
-            let gap = isOpenEnded ? 0 : count == 1 ? 0 : min(16, slice * 0.24)
-            var path = Path()
-            path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
-                        startAngle: .degrees(Double(index) * slice + gap - 90), endAngle: .degrees(Double(index + 1) * slice - gap - 90), clockwise: false)
-            return path
         }
     }
 }

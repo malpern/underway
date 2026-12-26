@@ -1,14 +1,12 @@
 import ActivityKit
 import Foundation
 
-/// The one card on the phone. It carries the work that matters most and how much else is going on.
+/// The one card on the phone. Its content comes sealed, so Apple carries it without reading it.
 struct CardAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        var title: String
-        var line: String
-        var steps: [String]
-        var step: Int
-        var state: String
-        var others: Int
+        var box: Data
+
+        init(box: Data) { self.box = box }
+        var card: Card? { Mac.paired.flatMap { try? $0.seal.open(Card.self, from: box, .card) } }
     }
 }
