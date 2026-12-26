@@ -105,8 +105,7 @@ final class PhoneLink {
 
     private func hear(_ letter: Letter, _ now: Date) {
         if letter.name == Letter.handset, let handset = letter.read(Handset.self) {
-            if handset.startToken != nil || handset.isTrial != phone.isTrial { phone.startToken = handset.startToken }
-            phone.isTrial = handset.isTrial
+            phone.meet(handset.startToken, isTrial: handset.isTrial, hasCard: handset.cardToken != nil)
             if let card = handset.vanished { phone.vanished(card, now: now) }
             // An old card's token must not be taken for the new one's.
             if let card = handset.cardToken, card != handset.vanished, card != endedCard { phone.cardToken = card }

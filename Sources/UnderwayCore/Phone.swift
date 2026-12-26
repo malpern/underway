@@ -111,6 +111,14 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     /// The card is no longer on the phone.
     public mutating func forget() { (cardToken, started, sent, sentAt, restingSince, isEnding) = (nil, nil, nil, nil, nil, false) }
 
+    /// The phone says how to reach it. A new app there has no card, whatever the old one had.
+    public mutating func meet(_ token: String?, isTrial trial: Bool, hasCard: Bool) {
+        let isNewApp = trial != isTrial || (token != nil && token != startToken && !hasCard)
+        if isNewApp { forget() }
+        if token != nil || trial != isTrial { startToken = token }
+        isTrial = trial
+    }
+
     /// Swiped away, it stays away until tomorrow. Ended by this Mac, it just ended.
     public mutating func vanished(_ card: String, now: Date) {
         if card == cardToken, !isEnding { hide(true, now: now) }

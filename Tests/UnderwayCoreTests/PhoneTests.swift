@@ -93,6 +93,19 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(phone.next([done, busy], now: start + 1500) != .end)
 }
 
+@Test func aFreshlyInstalledAppGetsACardAtOnce() {
+    let busy = work("Busy", at: start)
+    var phone = paired()
+    _ = phone.next([busy], now: start)
+    phone.cardToken = "c"
+    // The same app with its card still up keeps it, even when Apple hands out a new token.
+    phone.meet("rotated", isTrial: false, hasCard: true)
+    #expect(phone.next([busy], now: start + 60) == nil)
+    phone.meet("reinstalled", isTrial: false, hasCard: false)
+    guard case .start = phone.next([busy], now: start + 120) else { Issue.record("no card for the new app"); return }
+    #expect(phone.startToken == "reinstalled")
+}
+
 @Test func workThatDiedDoesNotHoldTheCard() {
     #expect(Card([work("A", at: start)], now: start + 8000) == nil)
     #expect(Card([work("A", .needsYou, at: start)], now: start + 80000) != nil)

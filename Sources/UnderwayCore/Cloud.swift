@@ -69,13 +69,19 @@ public actor Cloud: Mailbox {
 
     private let database = CKContainer(identifier: Cloud.container).privateCloudDatabase
     private let zone = CKRecordZone(zoneName: "Underway")
-    private var isReady = false
+    private var setUp: Task<Void, any Error>?
     private var token: CKServerChangeToken?
 
     public init() {}
 
     private func prepare() async throws {
-        guard !isReady else { return }
+        // Reading and writing both start here, at the same moment on a new account. Only one may set up.
+        let task = setUp ?? Task { try await makeRoom() }
+        setUp = task
+        do { try await task.value } catch { if setUp == task { setUp = nil }; throw error }
+    }
+
+    private func makeRoom() async throws {
         _ = try await database.modifyRecordZones(saving: [zone], deleting: []).saveResults[zone.zoneID]?.get()
         let subscription = CKRecordZoneSubscription(zoneID: zone.zoneID, subscriptionID: "changes")
         // Wakes the app and shows nothing.
@@ -83,7 +89,6 @@ public actor Cloud: Mailbox {
         info.shouldSendContentAvailable = true
         subscription.notificationInfo = info
         _ = try await database.modifySubscriptions(saving: [subscription], deleting: []).saveResults["changes"]?.get()
-        isReady = true
     }
 
     public func news() async throws -> [Letter] {

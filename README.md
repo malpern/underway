@@ -46,6 +46,6 @@ underway done   "New checkout" "Live, and ready to try"
 
 ## How it works
 
-Each piece of work is one small file in `~/Library/Application Support/Underway/work`. The command writes it and the app watches the folder. Nothing leaves your Mac.
+Each piece of work is one small file in `~/Library/Application Support/Underway/work`. The command writes it and the app watches the folder. On its own, nothing leaves your Mac. If you use the iPhone app, your work is also kept in your own private iCloud, so your phone can read it. The card's updates are encrypted before they go through Apple's notification service. iCloud encrypts what it stores too, but only Advanced Data Protection keeps Apple from holding a key.
 
 `swift test` runs the tests. MIT license.
