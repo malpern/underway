@@ -72,7 +72,7 @@ public struct Store: Sendable {
         }
         if let picture, !FileManager.default.isReadableFile(atPath: picture.path) { throw Problem("No picture at \(picture.path)") }
         return try change(name) { work in
-            work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil)
+            work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil, asked: now())
             work.state = .needsYou
         }
     }

@@ -1,6 +1,7 @@
 import AppKit
 import UnderwayCore
 import Observation
+import SwiftUI
 
 /// What the island shows, and whether it is open.
 @MainActor @Observable
@@ -14,16 +15,40 @@ final class Board {
     /// so a new question can't slip under a key already on its way down.
     private(set) var keyed: String?
 
+    /// The question picked from several. Only one is laid out in full at a time.
+    private var picked: String?
+
+    /// The most rows the open island lists.
+    static let most = 7
+
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
     @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var pointerInside = false
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var isHeld = false
+    /// News that came while a question was up. It gets its turn afterwards.
+    @ObservationIgnored private var waiting: Set<String> = []
 
-    init(store: Store) { self.store = store }
+    /// Lets the person feel and hear the news. Tests pass their own.
+    @ObservationIgnored private let tell: @MainActor (Work) -> Void
+
+    init(store: Store, tell: @escaping @MainActor (Work) -> Void = Board.tellPerson) { (self.store, self.tell) = (store, tell) }
+
+    static func tellPerson(_ news: Work) {
+        Haptic.play(.generic)
+        let said = switch news.state { case .needsYou: "needs you"; case .stuck: "is stuck"; default: "is done" }
+        AccessibilityNotification.Announcement("\(news.title) \(said). \(news.subtitle(at: Date()))").post()
+    }
 
     var lead: Work? { work.first }
     var shown: [Work] { announced.map { id in work.filter { $0.id == id } } ?? work }
+
+    /// The work whose question is laid out in full: the one picked, else the one waiting longest.
+    var asking: String? {
+        let open = shown.filter { $0.state == .needsYou && $0.question != nil }
+        return (open.first { $0.id == picked } ?? open.first)?.id
+    }
 
     func watch() {
         try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -37,21 +62,30 @@ final class Board {
         reload()
     }
 
-    private func reload() {
+    func reload() {
         let old = Dictionary(uniqueKeysWithValues: work.map { ($0.id, $0) })
         let fresh = store.all()
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
-        let news = fresh.first { $0.state != .working && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
+        let all = fresh.filter { $0.state != .working && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
+            .filter { loaded || $0.state == .needsYou }
         work = fresh
         if work.isEmpty { set(open: false) }
+        let reading = isOpen && (announced.map { id in work.contains { $0.id == id && $0.state == .needsYou } } ?? true)
         if let announced, !work.contains(where: { $0.id == announced }) { self.announced = nil }
-        if let news, loaded || news.state == .needsYou, !(isOpen && announced == nil && (pointerInside || keyed != nil)) { announce(news) }
+        if reading {
+            // Under the pointer or the keys, the list already shows it. A question stays until it has been dealt with.
+            if announced != nil || !(pointerInside || keyed != nil) { waiting.formUnion(all.map(\.id).filter { $0 != announced }) }
+        } else if let news = all.first {
+            waiting.formUnion(all.dropFirst().map(\.id))
+            announce(news)
+        }
         loaded = true
     }
 
     private func announce(_ news: Work) {
-        Haptic.play(.generic)
+        tell(news)
+        waiting.remove(news.id)
         announced = news.id
         set(open: true)
         settle(after: news.state == .needsYou ? 9 : 5)
@@ -62,6 +96,7 @@ final class Board {
     func pointer(inside: Bool) {
         guard inside != pointerInside else { return }
         pointerInside = inside
+        guard !isHeld else { return }
         if inside {
             settle?.cancel()
             // A question stays put, so its answers don't move from under the pointer.
@@ -77,11 +112,27 @@ final class Board {
         }
     }
 
+    /// While it is being dragged it neither opens nor closes.
+    func hold(_ held: Bool) {
+        guard held != isHeld else { return }
+        isHeld = held
+        if held { settle?.cancel() } else if isOpen, !pointerInside, keyed == nil { settle(after: 0.35) }
+    }
+
     func openByHand() {
         guard !work.isEmpty else { return }
+        waiting = []
+        picked = nil
         if !isOpen { Haptic.play(.alignment) }
         announced = nil
         set(open: true)
+    }
+
+    /// VoiceOver's own way out.
+    func dismiss() {
+        keyed = nil
+        pointerInside = false
+        settle(after: 0)
     }
 
     // MARK: Keys
@@ -100,6 +151,12 @@ final class Board {
         if !pointerInside { settle(after: 0) }
     }
 
+    /// Lays out another open question in full, and points the number keys at it.
+    func pick(_ work: Work) {
+        picked = work.id
+        if keyed != nil { keyed = work.question?.id }
+    }
+
     /// Returns false for a key that means nothing here.
     func press(_ number: Int) -> Bool {
         guard let asked = work.first(where: { $0.question?.id == keyed && $0.state == .needsYou }),
@@ -115,13 +172,14 @@ final class Board {
         settle = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, !self.pointerInside, self.keyed == nil, self.isOpen else { return }
-            let seen = self.announced == nil ? self.work.filter { $0.state == .done } : []
+            let seen = self.announced == nil ? self.work.prefix(Self.most).filter { $0.state == .done && !self.waiting.contains($0.id) } : []
             self.set(open: false)
             // Finished work leaves once it has been looked at, not before.
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             self.announced = nil
             try? self.store.clear(seen: seen)
+            if let next = self.work.first(where: { self.waiting.contains($0.id) && $0.state != .working }) { self.announce(next) } else { self.waiting = [] }
         }
     }
 

@@ -22,6 +22,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         /// A picture that helps to decide.
         public var picture: URL?
         public var answer: String?
+        public var asked: Date?
     }
 
     public var id: String
@@ -65,12 +66,15 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// What needs the person first, then what just finished, then the newest news.
+    /// Questions wait their turn, oldest first, so a new one never pushes away the one being read.
     public static func inOrder(_ all: [Work]) -> [Work] {
         func rank(_ work: Work) -> Int {
             switch work.state { case .needsYou: 0; case .stuck: 1; case .done: 2; case .working: 3 }
         }
+        func asked(_ work: Work) -> Date { work.question?.asked ?? work.started }
         return all.sorted {
             rank($0) != rank($1) ? rank($0) < rank($1)
+                : $0.state == .needsYou ? (asked($0), $0.id) < (asked($1), $1.id)
                 : $0.state == .working ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
         }
     }

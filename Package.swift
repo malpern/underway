@@ -8,6 +8,6 @@ let package = Package(
         .target(name: "UnderwayCore"),
         .executableTarget(name: "underway-cli", dependencies: ["UnderwayCore"]),
         .executableTarget(name: "UnderwayApp", dependencies: ["UnderwayCore"]),
-        .testTarget(name: "UnderwayCoreTests", dependencies: ["UnderwayCore"]),
+        .testTarget(name: "UnderwayCoreTests", dependencies: ["UnderwayCore", "UnderwayApp"]),
     ]
 )

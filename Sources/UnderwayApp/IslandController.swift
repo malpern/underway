@@ -10,6 +10,8 @@ final class IslandLayout {
     var openHeight: CGFloat = 120
     /// How far from the middle it was dragged.
     var offset = CGFloat(UserDefaults.standard.double(forKey: "offset")) { didSet { UserDefaults.standard.set(Double(offset), forKey: "offset") } }
+    /// How far it can go and still open fully on screen.
+    var reach: CGFloat = 0
     static let openWidth: CGFloat = 372
     static let shadow: CGFloat = 36
 
@@ -118,15 +120,24 @@ final class IslandController {
         board.pointer(inside: shape.insetBy(dx: -2, dy: -2).contains(point))
     }
 
+    /// Lays it out as if there were a notch, for trying that on a screen without one: UNDERWAY_NOTCH=185x32
+    private static let trialNotch: CGSize? = {
+        let sides = (ProcessInfo.processInfo.environment["UNDERWAY_NOTCH"] ?? "").split(separator: "x").compactMap { Double($0) }
+        return sides.count == 2 ? CGSize(width: sides[0], height: sides[1]) : nil
+    }()
+
     private func place() {
         // The screen with a notch if there is one, else the one with the menu bar.
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first else { return }
         if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             layout.notch = CGSize(width: right.minX - left.maxX, height: screen.safeAreaInsets.top)
+        } else if let trial = Self.trialNotch {
+            layout.notch = trial
         } else {
             layout.notch = nil
             layout.bar = max(24, min(40, screen.frame.maxY - screen.visibleFrame.maxY))
         }
+        layout.reach = max(0, screen.frame.width / 2 - IslandLayout.openWidth / 2 - 8)
         shrink?.cancel()
         guard !board.work.isEmpty else {
             shrink = Task { [panel] in
@@ -168,9 +179,7 @@ final class IslandController {
 
     private func setFrame(_ size: CGSize, on screen: NSScreen) {
         // Beside a notch there is one right place. Elsewhere it stays where it was dragged.
-        let half = IslandLayout.openWidth / 2 + 8
-        let middle = layout.notch != nil ? screen.frame.midX
-            : min(max(screen.frame.midX + layout.offset, screen.frame.minX + half), screen.frame.maxX - half)
+        let middle = screen.frame.midX + (layout.notch != nil ? 0 : min(max(layout.offset, -layout.reach), layout.reach))
         let frame = CGRect(x: (middle - size.width / 2).rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }

@@ -1,6 +1,7 @@
 import Foundation
 import os
 import Testing
+@testable import UnderwayApp
 @testable import UnderwayCore
 
 /// Every test has its own folder and its own clock.
@@ -76,8 +77,14 @@ private final class Desk: Sendable {
     _ = try desk.store.finish("Finished", line: "ok")
     _ = try desk.store.finish("Stuck", line: "no", stuck: true)
     _ = try desk.store.ask("Question", "Which?", options: [.init("A", "go")])
+    desk.pass(1)
+    _ = try desk.store.start("Second question")
+    _ = try desk.store.ask("Second question", "Which?", options: [.init("A", "go")])
+    desk.pass(1)
+    // News about the later question doesn't move it ahead.
+    _ = try desk.store.update("Second question", line: "news")
     _ = try desk.store.update("Older", line: "news")
-    #expect(desk.store.all().map(\.title) == ["Question", "Stuck", "Finished", "Newer", "Older"])
+    #expect(desk.store.all().map(\.title) == ["Question", "Second question", "Stuck", "Finished", "Newer", "Older"])
 }
 
 @Test(arguments: [
@@ -105,4 +112,19 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     }
     #expect(desk.store.all().count == 41)
     #expect(try desk.store.find("Shared").step == 1)
+}
+
+@MainActor @Test func otherNewsNeverReplacesAnOpenQuestion() async throws {
+    let desk = Desk()
+    for title in ["Asking", "Other"] { _ = try desk.store.start(title); desk.pass(1) }
+    let board = Board(store: desk.store, tell: { _ in })
+    board.reload()
+    _ = try desk.store.ask("Asking", "Which?", options: [.init("A", "go")])
+    board.reload()
+    #expect(board.isOpen && board.shown.map(\.title) == ["Asking"])
+    _ = try desk.store.finish("Other", line: "Ready")
+    _ = try desk.store.start("Later")
+    _ = try desk.store.ask("Later", "And this?", options: [.init("A", "go")])
+    board.reload()
+    #expect(board.isOpen && board.shown.map(\.title) == ["Asking"])
 }

@@ -15,6 +15,18 @@ struct IslandView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ZStack(alignment: .top) {
+            // With Reduce Motion nothing grows or slides: one look fades into the other.
+            if reduceMotion { island.id(board.isOpen).transition(.opacity) } else { island }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(motion, value: board.isOpen)
+        .animation(reduceMotion ? nil : motion, value: layout.openHeight)
+        .animation(motion, value: board.work)
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder private var island: some View {
         let open = board.isOpen
         let size = open ? CGSize(width: IslandLayout.openWidth, height: layout.openHeight) : layout.rest
         let shape = UnevenRoundedRectangle(bottomLeadingRadius: open ? 28 : 14, bottomTrailingRadius: open ? 28 : 14, style: .continuous)
@@ -28,9 +40,11 @@ struct IslandView: View {
                     Expanded(board: board, topInset: layout.topInset)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { layout.openHeight = $0 }
+                        .accessibilityAction(.escape) { board.dismiss() }
                         .transition(arrival)
                 } else if let lead = board.lead {
                     Rest(lead: lead, others: board.work.count - 1, height: layout.rest.height)
+                        .accessibilityAction { board.openByHand() }
                         .transition(arrival)
                 }
             }
@@ -40,29 +54,23 @@ struct IslandView: View {
         .frame(width: size.width, height: size.height, alignment: .top)
         .contentShape(shape)
         .onTapGesture { if !board.isOpen { board.openByHand() } }
-        .gesture(DragGesture(minimumDistance: 5).onChanged { _ in drag() }.onEnded { _ in grabbed = nil })
+        .gesture(DragGesture(minimumDistance: 5).onChanged { drag($0.translation.width) }.onEnded { _ in grabbed = nil; board.hold(false) })
         .contextMenu {
-            Button("Open (⌃⌥U)") { board.toggleByKey() }
-            Button("About Underway") { About.show() }
-            Divider()
-            Button("Quit Underway") { NSApp.terminate(nil) }
+            if !board.isOpen { Button("Open (⌃⌥U)") { board.toggleByKey() } }
+            AppMenu()
         }
         .offset(y: board.work.isEmpty && !reduceMotion ? -size.height : 0)
         .opacity(board.work.isEmpty ? 0 : 1)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(motion, value: open)
-        .animation(motion, value: layout.openHeight)
-        .animation(motion, value: board.work)
-        .environment(\.colorScheme, .dark)
     }
 
     /// Slides along the menu bar, and clicks into the middle.
-    private func drag() {
+    private func drag(_ moved: CGFloat) {
         guard layout.notch == nil else { return }
+        board.hold(true)
         let pointer = NSEvent.mouseLocation.x
-        let start = grabbed ?? pointer - layout.offset
+        let start = grabbed ?? pointer - moved - min(max(layout.offset, -layout.reach), layout.reach)
         grabbed = start
-        let wanted = pointer - start
+        let wanted = min(max(pointer - start, -layout.reach), layout.reach)
         let offset = abs(wanted) < 14 ? 0 : wanted
         if offset == 0, layout.offset != 0 { Haptic.play(.alignment) }
         if layout.offset != offset { layout.offset = offset }
@@ -76,10 +84,18 @@ struct IslandView: View {
     }
 }
 
+private struct AppMenu: View {
+    var body: some View {
+        Button("About Underway") { About.show() }
+        Button("Quit Underway") { NSApp.terminate(nil) }
+    }
+}
+
 private struct Rest: View {
     let lead: Work
     let others: Int
     let height: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack {
@@ -87,7 +103,7 @@ private struct Rest: View {
             Spacer()
             Text(label).font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(lead.state == .needsYou || lead.state == .stuck ? Tint.amber : .white)
-                .contentTransition(.numericText())
+                .contentTransition(reduceMotion ? .opacity : .numericText())
         }
         .padding(.leading, 9).padding(.trailing, 12)
         .frame(height: height)
@@ -116,13 +132,17 @@ private struct Expanded: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let shown = board.shown
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(shown.prefix(7)) { work in
-                    Row(work: work, now: context.date, showsSteps: shown.count == 1, keyed: board.keyed) { board.answer(work, $0) }
-                        .contextMenu { Button("Remove from Underway") { board.remove(work) } }
+                ForEach(shown.prefix(Board.most)) { work in
+                    Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, pick: { board.pick(work) }) { board.answer(work, $0) }
+                        .contextMenu {
+                            Button("Remove \u{201C}\(work.title)\u{201D}") { board.remove(work) }
+                            Divider()
+                            AppMenu()
+                        }
                         .transition(.opacity)
                 }
-                if shown.count > 7 {
-                    Text("and \(shown.count - 7) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
+                if shown.count > Board.most {
+                    Text("and \(shown.count - Board.most) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
                 }
             }
         }
@@ -134,35 +154,51 @@ private struct Row: View {
     let work: Work
     let now: Date
     let showsSteps: Bool
+    /// Its question is the one laid out in full.
+    let isAsking: Bool
     let keyed: String?
+    let pick: () -> Void
     let answer: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if work.state == .needsYou, let question = work.question {
+            if isAsking, let question = work.question {
                 Ask(title: work.title, question: question, showsKeys: keyed == question.id, answer: answer)
+            } else if work.state == .needsYou {
+                Button(action: pick) { line }.buttonStyle(.plain).accessibilityHint("Shows the choices")
             } else {
-                HStack(spacing: 12) {
-                    Mark(work: work, size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(work.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                        Text(work.subtitle(at: now))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.white.opacity(work.state == .working ? 0.62 : 0.92))
-                            .lineLimit(work.state == .working ? 1 : 3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.62)).fixedSize()
-                }
-                .accessibilityElement(children: .combine)
+                line
                 if showsSteps, work.state == .working, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
             }
         }
         .foregroundStyle(.white)
         .padding(.vertical, 8)
         .help(work.agent.map { "\($0) is working on this" } ?? "")
+    }
+
+    private var line: some View {
+        HStack(spacing: 12) {
+            Mark(work: work, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(work.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(work.subtitle(at: now))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(work.state == .working ? 0.62 : 0.92))
+                    .lineLimit(work.state == .working ? 1 : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.62)).fixedSize()
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(work.elapsed(at: now))")
+        .accessibilityAddTraits(work.state == .needsYou ? [] : .isStaticText)
+    }
+
+    private var spoken: String {
+        switch work.state { case .needsYou: "needs you"; case .stuck: "stuck"; case .done: "done"; case .working: "working" }
     }
 }
 
@@ -254,6 +290,7 @@ private struct Settled: ViewModifier {
 private struct Choice: ButtonStyle {
     let isPick: Bool
     @State private var isPointedAt = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(isPick ? .black : .white)
@@ -261,7 +298,7 @@ private struct Choice: ButtonStyle {
             .background(isPick ? AnyShapeStyle(Tint.amber) : AnyShapeStyle(.white.opacity(isPointedAt ? 0.22 : 0.14)), in: .rect(cornerRadius: 14, style: .continuous))
             .brightness(isPick && isPointedAt ? 0.05 : 0)
             .opacity(configuration.isPressed ? 0.8 : 1)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .contentShape(.rect)
             .onHover { isPointedAt = $0 }
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
@@ -276,7 +313,7 @@ private struct Steps: View {
             ForEach(Array(work.steps.enumerated()), id: \.offset) { index, name in
                 VStack(alignment: .leading, spacing: 6) {
                     Capsule().fill(.white.opacity(index < work.step ? 1 : 0.2)).frame(height: 5)
-                        .overlay { if index == work.step { Capsule().fill(.white).modifier(Glow()) } }
+                        .overlay { if index == work.step { Glow(shape: Capsule()) } }
                     Text(name).font(.system(size: 11, weight: index == work.step ? .semibold : .regular))
                         .foregroundStyle(.white.opacity(index == work.step ? 1 : 0.55)).lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -289,12 +326,56 @@ private struct Steps: View {
 }
 
 /// The step under way breathes. It never fills, because nobody knows how far along it is.
-private struct Glow: ViewModifier {
+/// The system draws the breathing, so the app itself does nothing while it goes on.
+private struct Glow<S: Shape>: NSViewRepresentable {
+    let shape: S
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bright = false
-    func body(content: Content) -> some View {
-        content.opacity(reduceMotion ? 0.6 : bright ? 0.78 : 0.42)
-            .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { bright = true } } }
+
+    func makeNSView(context: Context) -> Breath { Breath() }
+    func updateNSView(_ view: Breath, context: Context) {
+        view.outline = { shape.path(in: $0).cgPath }
+        view.isStill = reduceMotion
+    }
+
+    final class Breath: NSView {
+        var outline: (CGRect) -> CGPath = { CGPath(rect: $0, transform: nil) } { didSet { needsLayout = true } }
+        var isStill = false { didSet { if isStill != oldValue { breathe() } } }
+        private let drawing = CAShapeLayer()
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            drawing.fillColor = .white
+            drawing.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "opacity": NSNull()]
+            layer?.addSublayer(drawing)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            drawing.frame = bounds
+            drawing.path = outline(bounds)
+        }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); breathe() }
+
+        private func breathe() {
+            drawing.removeAllAnimations()
+            drawing.opacity = isStill ? 0.6 : 0.42
+            guard !isStill, window != nil else { return }
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 0.42
+            breath.toValue = 0.78
+            breath.duration = 1.1
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.isRemovedOnCompletion = false
+            breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            // Slow enough that fifteen steps a second look the same as sixty.
+            breath.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)
+            drawing.add(breath, forKey: "breath")
+        }
     }
 }
 
@@ -336,7 +417,7 @@ struct Ring: View {
                 ForEach(0..<parts, id: \.self) { index in
                     let arc = Arc(index: index, count: parts, isOpenEnded: isOpenEnded).stroke(style: .init(lineWidth: width, lineCap: .round))
                     arc.foregroundStyle(.white.opacity(index < position ? 1 : 0.2))
-                    if index == position { arc.foregroundStyle(.white).modifier(Glow()) }
+                    if index == position { Glow(shape: arc) }
                 }
             }
             .padding(width / 2)
