@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Build and sign Underway.app into build/. Prints its path.
+# Signs with the Developer ID named in UNDERWAY_IDENTITY, else the first one found, else ad hoc.
+set -euo pipefail
+cd ${0:A:h:h}
+slot=(); command -v build-slot >/dev/null && slot=(build-slot)
+$slot swift build -c release >&2
+bin=$(swift build -c release --show-bin-path)
+app=build/Underway.app
+rm -rf $app && mkdir -p $app/Contents/{MacOS,Resources,Helpers}
+cp App/Info.plist $app/Contents/Info.plist
+cp $bin/UnderwayApp $app/Contents/MacOS/Underway
+cp $bin/underway-cli $app/Contents/Helpers/underway
+xcrun actool App/AppIcon.icon --compile $app/Contents/Resources --app-icon AppIcon --platform macosx \
+  --minimum-deployment-target 27.0 --output-partial-info-plist build/icon.plist --errors --warnings >&2
+identities=$(security find-identity -v -p codesigning)
+identity=${UNDERWAY_IDENTITY:-$(print -r -- $identities | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}
+for part in $app/Contents/Helpers/underway $app; do
+  codesign --force --options runtime --sign "${identity:--}" $part >&2
+done
+codesign --verify --deep --strict $app
+print ${app:A}

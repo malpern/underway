@@ -1,0 +1,77 @@
+import Foundation
+
+/// One outcome an agent is working toward. One file on disk, one ring on screen.
+public struct Work: Codable, Equatable, Identifiable, Sendable {
+    public enum State: String, Codable, Sendable { case working, needsYou, stuck, done }
+
+    /// A choice, and what happens if the person makes it.
+    public struct Option: Codable, Equatable, Sendable {
+        public var label: String
+        public var result: String
+        public init(_ label: String, _ result: String) { (self.label, self.result) = (label, result) }
+    }
+
+    public struct Question: Codable, Equatable, Sendable {
+        public var id: String
+        public var text: String
+        /// Why it matters, in one line.
+        public var why: String?
+        public var options: [Option]
+        /// The label the agent would pick.
+        public var recommended: String?
+        /// A picture that helps to decide.
+        public var picture: URL?
+        public var answer: String?
+    }
+
+    public var id: String
+    public var title: String
+    public var agent: String?
+    public var steps: [String]
+    /// Index of the step under way. Steps before it are finished.
+    public var step: Int
+    public var line: String
+    public var state: State
+    public var question: Question?
+    public var started: Date
+    public var updated: Date
+
+    /// Quiet for this long, a working agent is reported as silent, never as busy.
+    public static let silence: TimeInterval = 600
+
+    public func isSilent(at now: Date) -> Bool {
+        state == .working && now.timeIntervalSince(updated) >= Self.silence
+    }
+
+    public func subtitle(at now: Date) -> String {
+        switch state {
+        case .needsYou: question?.text ?? line
+        case .working where isSilent(at: now): "No update for \(Self.span(now.timeIntervalSince(updated)))"
+        default: line.isEmpty ? (steps.indices.contains(step) ? steps[step] : "Working") : line
+        }
+    }
+
+    public func elapsed(at now: Date) -> String {
+        let end = state == .done ? updated : now
+        let seconds = max(0, Int(end.timeIntervalSince(started)))
+        if state == .done || seconds >= 3600 { return Self.span(TimeInterval(seconds)) }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    static func span(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds) / 60
+        if minutes < 1 { return "\(max(1, Int(seconds))) sec" }
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    /// What needs the person first, then what just finished, then the newest news.
+    public static func inOrder(_ all: [Work]) -> [Work] {
+        func rank(_ work: Work) -> Int {
+            switch work.state { case .needsYou: 0; case .stuck: 1; case .done: 2; case .working: 3 }
+        }
+        return all.sorted {
+            rank($0) != rank($1) ? rank($0) < rank($1)
+                : $0.state == .working ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
+        }
+    }
+}

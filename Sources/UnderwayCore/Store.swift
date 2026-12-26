@@ -1,0 +1,165 @@
+import Foundation
+
+/// A folder with one JSON file per piece of work. The command and the app share it,
+/// so nothing has to be running for an agent to report.
+public struct Store: Sendable {
+    public struct Problem: Error, Equatable, CustomStringConvertible {
+        public let description: String
+        public init(_ description: String) { self.description = description }
+    }
+
+    public let folder: URL
+    let now: @Sendable () -> Date
+
+    public init(folder: URL, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.folder = folder
+        self.now = now
+    }
+
+    public static func standardFolder(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let home = environment["UNDERWAY_HOME"], !home.isEmpty { return URL(fileURLWithPath: home, isDirectory: true) }
+        return URL.applicationSupportDirectory.appending(path: "Underway/work", directoryHint: .isDirectory)
+    }
+
+    public static func slug(_ title: String) -> String {
+        let plain = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")).lowercased()
+        let words = plain.split { !($0.isLetter || $0.isNumber) }
+        return String(words.joined(separator: "-").prefix(60))
+    }
+
+    public func all() -> [Work] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) })
+    }
+
+    public func find(_ name: String) throws -> Work {
+        let file = file(Self.slug(name))
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw Problem("No work called \"\(name)\". Start it first: underway start \"\(name)\"")
+        }
+        return try read(file)
+    }
+
+    @discardableResult
+    public func start(_ title: String, steps: [String] = [], agent: String? = nil, line: String = "") throws -> Work {
+        let id = Self.slug(title)
+        guard !id.isEmpty else { throw Problem("The title needs at least one letter or number.") }
+        let time = now()
+        let work = Work(id: id, title: title, agent: agent, steps: steps, step: 0, line: line,
+                        state: .working, question: nil, started: time, updated: time)
+        return try locked { try write(work) }
+    }
+
+    @discardableResult
+    public func update(_ name: String, line: String?, step: String? = nil) throws -> Work {
+        try change(name) { work in
+            if let step { work.step = try Self.index(of: step, in: work) }
+            if let line { work.line = line }
+            // An open question stays up: routine news must not push it away.
+            if work.state != .needsYou { work.state = .working }
+        }
+    }
+
+    @discardableResult
+    public func ask(_ name: String, _ text: String, why: String? = nil, options: [Work.Option],
+                    recommended: String? = nil, picture: URL? = nil) throws -> Work {
+        guard 1...3 ~= options.count, Set(options.map(\.label)).count == options.count,
+              !options.contains(where: { $0.label.isEmpty || $0.result.isEmpty }) else {
+            throw Problem("Give one to three different choices, each with what happens: --option \"Ask first: one more click, nothing lost\"")
+        }
+        guard recommended == nil || options.contains(where: { $0.label == recommended }) else {
+            throw Problem("--recommend must be one of: \(options.map(\.label).joined(separator: ", "))")
+        }
+        if let picture, !FileManager.default.isReadableFile(atPath: picture.path) { throw Problem("No picture at \(picture.path)") }
+        return try change(name) { work in
+            work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil)
+            work.state = .needsYou
+        }
+    }
+
+    /// Returns false when that question is no longer open.
+    @discardableResult
+    public func answer(_ name: String, question: String, with option: String) throws -> Bool {
+        var accepted = false
+        try change(name) { work in
+            guard work.state == .needsYou, work.question?.id == question else { return }
+            work.question?.answer = option
+            work.state = .working
+            work.line = "You chose: \(option)"
+            accepted = true
+        }
+        return accepted
+    }
+
+    @discardableResult
+    public func finish(_ name: String, line: String, stuck: Bool = false) throws -> Work {
+        try change(name) { work in
+            work.state = stuck ? .stuck : .done
+            work.line = line
+            work.question = nil
+            if !stuck { work.step = work.steps.count }
+        }
+    }
+
+    public func remove(_ name: String) throws {
+        try locked {
+            let file = file(Self.slug(name))
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+    }
+
+    /// Clears finished work the person has seen, unless it changed since.
+    public func clear(seen: [Work]) throws {
+        try locked {
+            for work in seen where work.state == .done {
+                let file = file(work.id)
+                if (try? read(file)) == work { try FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
+    // MARK: Files
+
+    static func index(of step: String, in work: Work) throws -> Int {
+        if let number = Int(step), (1...max(1, work.steps.count)).contains(number) { return number - 1 }
+        if let match = work.steps.firstIndex(where: { $0.caseInsensitiveCompare(step) == .orderedSame }) { return match }
+        let known = work.steps.isEmpty ? "It has no steps." : "Its steps: \(work.steps.joined(separator: ", "))."
+        throw Problem("\"\(work.title)\" has no step \"\(step)\". \(known)")
+    }
+
+    private func file(_ id: String) -> URL { folder.appending(path: "\(id).json") }
+
+    private func read(_ file: URL) throws -> Work {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try decoder.decode(Work.self, from: Data(contentsOf: file))
+    }
+
+    private func write(_ work: Work) throws -> Work {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try encoder.encode(work).write(to: file(work.id), options: .atomic)
+        return work
+    }
+
+    @discardableResult
+    private func change(_ name: String, _ body: (inout Work) throws -> Void) throws -> Work {
+        try locked {
+            var work = try find(name)
+            let before = work
+            try body(&work)
+            work.updated = now()
+            return work.state == before.state && work == before ? work : try write(work)
+        }
+    }
+
+    /// The command and the app both read, change and write, so they take turns.
+    private func locked<T>(_ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let lock = open(folder.appending(path: ".lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard lock >= 0, flock(lock, LOCK_EX) == 0 else { throw Problem("Can't write to \(folder.path).") }
+        defer { close(lock) }
+        return try body()
+    }
+}

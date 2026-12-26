@@ -1,0 +1,356 @@
+import UnderwayCore
+import SwiftUI
+
+/// Black and white while work goes on. Color only ever means something:
+/// amber needs the person, green is ready.
+enum Tint {
+    static let amber = Color(red: 1, green: 0.70, blue: 0.25)
+    static let green = Color(red: 0.30, green: 0.84, blue: 0.53)
+}
+
+struct IslandView: View {
+    let board: Board
+    let layout: IslandLayout
+    @State private var grabbed: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let open = board.isOpen
+        let size = open ? CGSize(width: IslandLayout.openWidth, height: layout.openHeight) : layout.rest
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: open ? 28 : 14, bottomTrailingRadius: open ? 28 : 14, style: .continuous)
+        ZStack(alignment: .top) {
+            shape.fill(.black)
+                .shadow(color: .black.opacity(open ? 0.32 : 0), radius: 16, y: 8)
+                // Keeps its shape on a black menu bar or a dark window. A notch is already black.
+                .overlay { if layout.notch == nil || open { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1).padding(.top, -1) } }
+            Group {
+                if open {
+                    Expanded(board: board, topInset: layout.topInset)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { layout.openHeight = $0 }
+                        .transition(arrival)
+                } else if let lead = board.lead {
+                    Rest(lead: lead, others: board.work.count - 1, height: layout.rest.height)
+                        .transition(arrival)
+                }
+            }
+            .frame(width: size.width, alignment: .top)
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipShape(shape.inset(by: open ? -IslandLayout.shadow : 0))
+        .contentShape(shape)
+        .onTapGesture { if !board.isOpen { board.openByHand() } }
+        .gesture(DragGesture(minimumDistance: 5).onChanged { _ in drag() }.onEnded { _ in grabbed = nil })
+        .contextMenu {
+            Button("Open (⌃⌥U)") { board.toggleByKey() }
+            Button("About Underway") { About.show() }
+            Divider()
+            Button("Quit Underway") { NSApp.terminate(nil) }
+        }
+        .offset(y: board.work.isEmpty && !reduceMotion ? -size.height : 0)
+        .opacity(board.work.isEmpty ? 0 : 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(motion, value: open)
+        .animation(motion, value: layout.openHeight)
+        .animation(motion, value: board.work)
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// Slides along the menu bar, and clicks into the middle.
+    private func drag() {
+        guard layout.notch == nil else { return }
+        let pointer = NSEvent.mouseLocation.x
+        let start = grabbed ?? pointer - layout.offset
+        grabbed = start
+        let wanted = pointer - start
+        let offset = abs(wanted) < 14 ? 0 : wanted
+        if offset == 0, layout.offset != 0 { Haptic.play(.alignment) }
+        if layout.offset != offset { layout.offset = offset }
+    }
+
+    private var motion: Animation { reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1) }
+    private var arrival: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)).animation(.spring(response: 0.38, dampingFraction: 1).delay(0.06)),
+            removal: .opacity.animation(.easeOut(duration: 0.12)))
+    }
+}
+
+private struct Rest: View {
+    let lead: Work
+    let others: Int
+    let height: CGFloat
+
+    var body: some View {
+        HStack {
+            Mark(work: lead, size: min(18, height - 10))
+            Spacer()
+            Text(label).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(lead.state == .needsYou || lead.state == .stuck ? Tint.amber : .white)
+                .contentTransition(.numericText())
+        }
+        .padding(.leading, 9).padding(.trailing, 12)
+        .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(lead.title), \(label)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var label: String {
+        switch lead.state {
+        case .needsYou: "Needs you"
+        case .stuck: "Stuck"
+        case .done: "Done"
+        case .working where others > 0: "\(others + 1) running"
+        case .working where !lead.steps.isEmpty: "\(min(lead.step + 1, lead.steps.count)) of \(lead.steps.count)"
+        case .working: "Working"
+        }
+    }
+}
+
+private struct Expanded: View {
+    let board: Board
+    let topInset: CGFloat
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let shown = board.shown
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown.prefix(7)) { work in
+                    Row(work: work, now: context.date, showsSteps: shown.count == 1, keyed: board.keyed) { board.answer(work, $0) }
+                        .contextMenu { Button("Remove from Underway") { board.remove(work) } }
+                        .transition(.opacity)
+                }
+                if shown.count > 7 {
+                    Text("and \(shown.count - 7) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
+                }
+            }
+        }
+        .padding(.top, topInset + 8).padding(.horizontal, 20).padding(.bottom, 12)
+    }
+}
+
+private struct Row: View {
+    let work: Work
+    let now: Date
+    let showsSteps: Bool
+    let keyed: String?
+    let answer: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if work.state == .needsYou, let question = work.question {
+                Ask(title: work.title, question: question, showsKeys: keyed == question.id, answer: answer)
+            } else {
+                HStack(spacing: 12) {
+                    Mark(work: work, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(work.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        Text(work.subtitle(at: now))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.white.opacity(work.state == .working ? 0.62 : 0.92))
+                            .lineLimit(work.state == .working ? 1 : 3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.62)).fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+                if showsSteps, work.state == .working, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.vertical, 8)
+        .help(work.agent.map { "\($0) is working on this" } ?? "")
+    }
+}
+
+/// Enough to decide on: the question, why it matters, a picture if there is one,
+/// and what each choice leads to.
+private struct Ask: View {
+    let title: String
+    let question: Work.Question
+    let showsKeys: Bool
+    let answer: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Circle().fill(Tint.amber).frame(width: 30, height: 30)
+                    .overlay { Image(systemName: "questionmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.black) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
+                    Text(question.text).font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                    if let why = question.why {
+                        Text(why).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.78)).lineLimit(4)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            if let picture = question.picture { Picture(url: picture) }
+            VStack(spacing: 6) {
+                ForEach(Array(question.options.enumerated()), id: \.element.label) { index, option in
+                    let isPick = option.label == question.recommended
+                    Button { answer(option.label) } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(option.label).font(.system(size: 13, weight: .semibold))
+                                    if isPick { Text("Recommended").font(.system(size: 11, weight: .medium)).opacity(0.68) }
+                                }
+                                Text(option.result).font(.system(size: 12)).opacity(isPick ? 0.8 : 0.72).lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                            if showsKeys { Text("\(index + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit().opacity(0.6) }
+                        }
+                    }
+                    .buttonStyle(Choice(isPick: isPick))
+                }
+            }
+            .modifier(Settled(id: question.id))
+        }
+    }
+}
+
+/// Click to see it full size.
+private struct Picture: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(nsImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 170)
+                        .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain).help("Open full size").accessibilityLabel("Picture. Opens full size.")
+            }
+        }
+        .task(id: url) { image = NSImage(contentsOf: url) }
+    }
+}
+
+/// The island opens under a pointer that may be about to click something else,
+/// so answers wait a moment before they can be pressed.
+private struct Settled: ViewModifier {
+    let id: String
+    @State private var ready = false
+    func body(content: Content) -> some View {
+        content.allowsHitTesting(ready).task(id: id) {
+            ready = false
+            try? await Task.sleep(for: .milliseconds(600))
+            ready = true
+        }
+    }
+}
+
+private struct Choice: ButtonStyle {
+    let isPick: Bool
+    @State private var isPointedAt = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isPick ? .black : .white)
+            .padding(.horizontal, 13).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(isPick ? AnyShapeStyle(Tint.amber) : AnyShapeStyle(.white.opacity(isPointedAt ? 0.22 : 0.14)), in: .rect(cornerRadius: 14, style: .continuous))
+            .brightness(isPick && isPointedAt ? 0.05 : 0)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .contentShape(.rect)
+            .onHover { isPointedAt = $0 }
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.12), value: isPointedAt)
+    }
+}
+
+private struct Steps: View {
+    let work: Work
+    var body: some View {
+        HStack(alignment: .top, spacing: 5) {
+            ForEach(Array(work.steps.enumerated()), id: \.offset) { index, name in
+                VStack(alignment: .leading, spacing: 6) {
+                    Capsule().fill(.white.opacity(index < work.step ? 1 : 0.2)).frame(height: 5)
+                        .overlay { if index == work.step { Capsule().fill(.white).modifier(Glow()) } }
+                    Text(name).font(.system(size: 11, weight: index == work.step ? .semibold : .regular))
+                        .foregroundStyle(.white.opacity(index == work.step ? 1 : 0.55)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(min(work.step + 1, work.steps.count)) of \(work.steps.count)")
+    }
+}
+
+/// The step under way breathes. It never fills, because nobody knows how far along it is.
+private struct Glow: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bright = false
+    func body(content: Content) -> some View {
+        content.opacity(reduceMotion ? 0.6 : bright ? 0.78 : 0.42)
+            .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { bright = true } } }
+    }
+}
+
+struct Mark: View {
+    let work: Work
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            switch work.state {
+            case .needsYou: badge("questionmark", Tint.amber)
+            case .stuck: badge("exclamationmark", Tint.amber)
+            case .done: badge("checkmark", Tint.green)
+            case .working: Ring(count: max(1, work.steps.count), current: work.steps.isEmpty ? 0 : work.step, isOpenEnded: work.steps.isEmpty)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func badge(_ symbol: String, _ color: Color) -> some View {
+        Circle().fill(color).overlay {
+            Image(systemName: symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.black)
+        }
+    }
+}
+
+struct Ring: View {
+    let count: Int
+    let current: Int
+    var isOpenEnded = false
+
+    var body: some View {
+        GeometryReader { space in
+            let width = space.size.width * 0.13
+            // Past twelve steps the gaps would swallow the segments.
+            let parts = min(count, 12)
+            let position = count > 12 ? current * parts / count : current
+            ZStack {
+                ForEach(0..<parts, id: \.self) { index in
+                    let arc = Arc(index: index, count: parts, isOpenEnded: isOpenEnded).stroke(style: .init(lineWidth: width, lineCap: .round))
+                    arc.foregroundStyle(.white.opacity(index < position ? 1 : 0.2))
+                    if index == position { arc.foregroundStyle(.white).modifier(Glow()) }
+                }
+            }
+            .padding(width / 2)
+        }
+    }
+
+    private struct Arc: Shape {
+        let index: Int, count: Int
+        let isOpenEnded: Bool
+        func path(in rect: CGRect) -> Path {
+            let slice = 360 / Double(count)
+            let gap = isOpenEnded ? 0 : count == 1 ? 0 : min(16, slice * 0.24)
+            var path = Path()
+            path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                        startAngle: .degrees(Double(index) * slice + gap - 90), endAngle: .degrees(Double(index + 1) * slice - gap - 90), clockwise: false)
+            return path
+        }
+    }
+}

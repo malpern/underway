@@ -1,0 +1,108 @@
+import Foundation
+import os
+import Testing
+@testable import UnderwayCore
+
+/// Every test has its own folder and its own clock.
+private final class Desk: Sendable {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private let time = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+    var store: Store { Store(folder: folder, now: { self.now }) }
+    var now: Date { time.withLock { $0 } }
+    func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+    func command(pause: @escaping @Sendable () async -> Void = {}) -> Command {
+        Command(store: store, now: { self.now }, pause: pause)
+    }
+    deinit { try? FileManager.default.removeItem(at: folder) }
+}
+
+@Test func aPieceOfWorkFromStartToFinish() async throws {
+    let desk = Desk()
+    #expect(await desk.command().run(["start", "Pack fix", "--steps", "Build, Check,Merge"]).output == "pack-fix")
+    desk.pass(372)
+    #expect(await desk.command().run(["update", "pack FIX", "test-full", "--step", "check"]).status == 0)
+    var work = try desk.store.find("Pack fix")
+    #expect(work.step == 1 && work.subtitle(at: desk.now) == "test-full" && work.elapsed(at: desk.now) == "6:12")
+
+    desk.pass(720)
+    #expect(work.subtitle(at: desk.now) == "No update for 12 min")
+
+    #expect(await desk.command().run(["done", "Pack fix", "Ready to try"]).status == 0)
+    work = try desk.store.find("Pack fix")
+    desk.pass(9000)
+    #expect(work.state == .done && work.step == 3 && work.elapsed(at: desk.now) == "18 min")
+
+    try desk.store.clear(seen: [work])
+    #expect(desk.store.all().isEmpty)
+}
+
+@Test func aQuestionStaysUpUntilItIsAnswered() async throws {
+    let desk = Desk()
+    _ = try desk.store.start("Pack fix")
+    let command = desk.command { [desk] in
+        // Routine news arrives while the question is open, then the person answers.
+        _ = try? desk.store.update("Pack fix", line: "still building")
+        guard let open = try? desk.store.find("Pack fix"), let question = open.question else { return }
+        #expect(open.state == .needsYou && open.subtitle(at: desk.now) == "Ask first?")
+        #expect((try? desk.store.answer("Pack fix", question: "an older question", with: "No")) == false)
+        #expect((try? desk.store.answer("Pack fix", question: question.id, with: "Yes")) == true)
+    }
+    #expect(await command.run(["ask", "Pack fix", "Ask first?", "--why", "It matters", "--option", "Yes: nothing lost", "--option", "No: faster: riskier", "--recommend", "Yes"]) == .init(output: "Yes", status: 0))
+    let answered = try desk.store.find("Pack fix")
+    #expect(answered.state == .working && answered.question?.why == "It matters" && answered.question?.recommended == "Yes")
+    #expect(answered.question?.options == [.init("Yes", "nothing lost"), .init("No", "faster: riskier")])
+
+    let ignored = desk.command { [desk] in desk.pass(5) }
+    #expect(await ignored.run(["ask", "Pack fix", "Again?", "--option", "Yes: go", "--timeout", "10"]).status == Command.unanswered)
+    #expect(try desk.store.find("Pack fix").state == .needsYou)
+
+    let removed = desk.command { [desk] in try? desk.store.remove("Pack fix") }
+    #expect(await removed.run(["wait", "Pack fix"]).status == 1)
+}
+
+@Test func finishedWorkThatRestartedIsNotCleared() throws {
+    let desk = Desk()
+    _ = try desk.store.start("Pack fix")
+    let seen = try desk.store.finish("Pack fix", line: "Ready")
+    desk.pass(1)
+    _ = try desk.store.start("Pack fix")
+    try desk.store.clear(seen: [seen])
+    #expect(desk.store.all().count == 1)
+}
+
+@Test func whatNeedsYouComesFirst() throws {
+    let desk = Desk()
+    for title in ["Older", "Newer", "Finished", "Stuck", "Question"] { _ = try desk.store.start(title); desk.pass(1) }
+    _ = try desk.store.finish("Finished", line: "ok")
+    _ = try desk.store.finish("Stuck", line: "no", stuck: true)
+    _ = try desk.store.ask("Question", "Which?", options: [.init("A", "go")])
+    _ = try desk.store.update("Older", line: "news")
+    #expect(desk.store.all().map(\.title) == ["Question", "Stuck", "Finished", "Newer", "Older"])
+}
+
+@Test(arguments: [
+    ["start", "!!!"], ["update", "Nothing here", "x"], ["update", "Real"], ["update", "Real", "x", "--step", "Paint"],
+    ["ask", "Real", "Which?"], ["ask", "Real", "Which?", "--option", "A"], ["ask", "Real", "Which?", "--option", "A: x", "--option", "A: y"],
+    ["ask", "Real", "Which?", "--option", "A: x", "--recommend", "B"], ["ask", "Real", "Which?", "--option", "A: x", "--picture", "/nowhere.png"], ["done", "Real"],
+    ["done", "Real", "x", "--loud", "yes"], ["dance"], ["wait", "Real"], ["start", "A", "--steps"],
+])
+func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
+    let desk = Desk()
+    let before = try desk.store.start("Real", steps: ["Build"])
+    let result = await desk.command().run(arguments)
+    #expect(result.status == 1 && result.output.hasPrefix("underway: "))
+    #expect(desk.store.all() == [before])
+}
+
+@Test func manyAgentsAtOnceLoseNothing() async throws {
+    let desk = Desk()
+    _ = try desk.store.start("Shared", steps: ["One", "Two"])
+    await withTaskGroup(of: Void.self) { group in
+        for index in 0..<40 {
+            group.addTask { _ = try? desk.store.start("Agent \(index)") }
+            group.addTask { _ = try? desk.store.update("Shared", line: "line \(index)", step: index == 7 ? "Two" : nil) }
+        }
+    }
+    #expect(desk.store.all().count == 41)
+    #expect(try desk.store.find("Shared").step == 1)
+}

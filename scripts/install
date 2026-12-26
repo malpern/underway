@@ -1,0 +1,15 @@
+#!/bin/zsh
+# Test, build, install into /Applications, and put the command on the PATH.
+set -euo pipefail
+cd ${0:A:h:h}
+slot=(); command -v build-slot >/dev/null && slot=(build-slot)
+$slot swift test --parallel >&2
+app=$(scripts/build-app)
+osascript -e 'if application id "com.malpern.Underway" is running then tell application id "com.malpern.Underway" to quit' >/dev/null 2>&1 || true
+rm -rf /Applications/Underway.app
+ditto $app /Applications/Underway.app
+mkdir -p ~/.local/bin
+ln -sfn /Applications/Underway.app/Contents/Helpers/underway ~/.local/bin/underway
+open -g /Applications/Underway.app
+codesign --verify --deep --strict /Applications/Underway.app
+print "Installed. Try: underway start \"First thing\" --steps \"One,Two\""
