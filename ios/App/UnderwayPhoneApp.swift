@@ -23,12 +23,14 @@ actor Told {
     @discardableResult
     func tell(_ change: @Sendable (inout Handset) -> Void = { _ in }) async -> Bool {
         let old = handset
-        change(&handset)
         #if DEBUG
-        handset.isTrial = true
+        let isTrial = true
         #else
-        handset.isTrial = false
+        let isTrial = false
         #endif
+        // A TestFlight copy put over one from Xcode, or the other way round: Apple's addresses for one don't work for the other.
+        if handset.isTrial != isTrial { (handset.startToken, handset.cardToken, handset.vanished, handset.isTrial) = (nil, nil, nil, isTrial) }
+        change(&handset)
         // Never ask for a card this phone couldn't open.
         guard await hasKey() else { isLate = true; return false }
         guard handset != old || isLate, let body = try? JSONEncoder().encode(handset) else { return true }

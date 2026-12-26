@@ -220,8 +220,12 @@ final class PhoneLink {
             request.httpBody = try JSONEncoder().encode(Payload(aps: aps))
             for (name, value) in ["authorization": "bearer \(try passport(now))", "apns-push-type": "liveactivity",
                                   "apns-topic": "\(setup.topic).push-type.liveactivity", "apns-priority": priority] { request.setValue(value, forHTTPHeaderField: name) }
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode ?? 0
+            let (reply, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status != 200 { phoneLog.error("Apple says: \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)") }
+            // An address Apple doesn't know won't start working. Wait for the phone to give a new one.
+            if status == 400, case .start = push, String(decoding: reply, as: UTF8.self).contains("BadDeviceToken") { return 410 }
+            return status
         } catch { return 0 }
     }
 
