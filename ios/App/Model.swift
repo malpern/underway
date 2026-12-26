@@ -23,10 +23,19 @@ final class Model {
 
     /// While the app is on screen.
     func follow() async {
-        Task { await Told.shared.tell() }
+        async let telling: Void = keepTelling()
         while !Task.isCancelled {
             await look()
             try? await Task.sleep(for: .seconds(sending == nil ? 3 : 1))
+        }
+        await telling
+    }
+
+    /// Says nothing when the Mac is up to date, and tries again when the last try failed.
+    private nonisolated func keepTelling() async {
+        while !Task.isCancelled {
+            await Told.shared.tell()
+            try? await Task.sleep(for: .seconds(5))
         }
     }
 
