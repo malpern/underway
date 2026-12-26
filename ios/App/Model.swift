@@ -47,7 +47,10 @@ final class Model {
 
     private func read(_ letter: Letter) {
         if letter.name == Letter.desk, let desk = letter.read(Desk.self) {
+            let isNew = CardKey.seal?.text != desk.key
             CardKey.keep(desk.key)
+            // The phone holds back until it has the key, so say it all now.
+            if isNew { Task { await Told.shared.tell() } }
             hasDesk = true
             if work != desk.work { work = desk.work }
             isHidden = desk.isHidden

@@ -1,5 +1,6 @@
 import ActivityKit
 import SwiftUI
+import Synchronization
 
 @main struct UnderwayPhoneApp: App {
     @State private var model = Model()
@@ -28,6 +29,8 @@ actor Told {
         #else
         handset.isTrial = false
         #endif
+        // Never ask for a card this phone couldn't open.
+        guard await hasKey() else { isLate = true; return false }
         guard handset != old || isLate, let body = try? JSONEncoder().encode(handset) else { return true }
         UserDefaults.standard.set(body, forKey: "handset")
         isLate = true
@@ -37,6 +40,15 @@ actor Told {
             if (try? await cloud.leave(Letter(Letter.handset, body))) != nil { isLate = false; return true }
         }
         return false
+    }
+
+    /// The Mac leaves the card's key in iCloud. Fetched here too, since a card can start the app without its window.
+    private func hasKey() async -> Bool {
+        if CardKey.seal != nil { return true }
+        for letter in (try? await Cloud().news()) ?? [] where letter.name == Letter.desk {
+            if let desk = letter.read(Desk.self) { CardKey.keep(desk.key) }
+        }
+        return CardKey.seal != nil
     }
 }
 
@@ -52,11 +64,21 @@ enum CardWatch {
         Task {
             for await card in Activity<CardAttributes>.activityUpdates {
                 let id = card.id
+                if replaced.withLock({ $0.contains(id) }) { continue }
+                await endOthers(than: id)
                 Task { await tokens(of: id) }
                 Task { await end(of: id) }
             }
         }
     }
+
+    /// One card, always the newest. Marked first, so its leaving isn't taken for the person's wish.
+    private static func endOthers(than id: String) async {
+        let old = Activity<CardAttributes>.activities.filter { $0.id != id }.map(\.id)
+        replaced.withLock { $0.formUnion(old) }
+        for id in old { await Activity<CardAttributes>.activities.first { $0.id == id }?.end(nil, dismissalPolicy: .immediate) }
+    }
+    private static let replaced = Mutex<Set<String>>([])
 
     private static func tokens(of id: String) async {
         guard let card = Activity<CardAttributes>.activities.first(where: { $0.id == id }) else { return }
@@ -69,7 +91,7 @@ enum CardWatch {
     private static func end(of id: String) async {
         guard let card = Activity<CardAttributes>.activities.first(where: { $0.id == id }) else { return }
         for await state in card.activityStateUpdates where state == .dismissed {
-            if let text = card.pushToken?.hex { await Told.shared.tell { $0.vanished = text } }
+            if !replaced.withLock({ $0.contains(id) }), let text = card.pushToken?.hex { await Told.shared.tell { $0.vanished = text } }
             return
         }
     }
