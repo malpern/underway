@@ -1,0 +1,27 @@
+#!/bin/zsh
+# Ship the iPhone app to TestFlight in one go: test this commit, build, upload, wait until Apple has it.
+# Uses the Apple account signed in to Xcode. The upload is marked for internal testing, so it can't become a public release.
+set -euo pipefail
+cd ${0:A:h:h}
+[[ -z "$(git status --porcelain)" ]] || { print -u2 "Commit first: TestFlight should hold a commit you can find again."; exit 1 }
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.app/Contents/Developer}
+slot=(); command -v build-slot >/dev/null && slot=(build-slot)
+team=$(plutil -extract team raw -o - ~/.config/underway/phone.json)
+number=$(git rev-list --count HEAD)
+out=$(mktemp -d); trap 'rm -rf $out' EXIT
+quietly() { "$@" >$out/log 2>&1 || { grep -E "error|recorded|failed" $out/log | tail -20 >&2; exit 1 } }
+
+print "Testing…"; quietly $slot swift test --parallel
+print "Building $number…"
+(cd ios && xcodegen >/dev/null)
+quietly $slot xcodebuild -project ios/Underway.xcodeproj -scheme Underway -configuration Release -destination "generic/platform=iOS" \
+  -derivedDataPath ios/build -archivePath $out/Underway.xcarchive -allowProvisioningUpdates CURRENT_PROJECT_VERSION=$number archive
+plutil -create xml1 $out/options.plist
+for pair in method:app-store-connect destination:upload signingStyle:automatic iCloudContainerEnvironment:Production teamID:$team; do
+  plutil -insert ${pair%%:*} -string ${pair#*:} $out/options.plist
+done
+plutil -insert testFlightInternalTestingOnly -bool true $out/options.plist
+print "Uploading…"
+quietly xcodebuild -exportArchive -archivePath $out/Underway.xcarchive -exportPath $out/export -exportOptionsPlist $out/options.plist -allowProvisioningUpdates
+print "Uploaded build $number."
+if command -v testflight-status >/dev/null; then testflight-status 6852455417 IOS=$number --wait 20; fi
