@@ -21,7 +21,8 @@ final class PhoneLink {
         var key: Key?
         var trialKey: Key?
     }
-    private struct Saved: Codable { var seal: String; var phone: PhoneCard; var chosen: Date? }
+    private struct Saved: Codable { var seal: String; var phone: PhoneCard; var chosen: Date?
+        var refused: String? }
 
     private let setup: Setup
     private let board: Board
@@ -33,6 +34,8 @@ final class PhoneLink {
     /// The person's last word on having the card, so it is acted on once.
     private var chosen: Date?
     private var endedCard: String?
+    /// The phone's last address that Apple turned down. The phone may say it again.
+    private var refused: String?
     private var shared: Desk?
     private var pictures: Set<String> = []
     private var isLooking = false, lookAgain = false, isSharing = false, isSending = false
@@ -49,7 +52,7 @@ final class PhoneLink {
         file = store.folder.deletingLastPathComponent().appending(path: "phone.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
         seal = saved.flatMap { Seal(text: $0.seal) } ?? Seal()
-        if let saved { (phone, chosen) = (saved.phone, saved.chosen) }
+        if let saved { (phone, chosen, refused) = (saved.phone, saved.chosen, saved.refused) }
         save()
     }
 
@@ -77,7 +80,7 @@ final class PhoneLink {
     // MARK: iCloud
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen)) else { return }
+        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen, refused: refused)) else { return }
         // Private from the first byte: it holds the key.
         let fresh = file.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: fresh)
@@ -105,7 +108,8 @@ final class PhoneLink {
 
     private func hear(_ letter: Letter, _ now: Date) {
         if letter.name == Letter.handset, let handset = letter.read(Handset.self) {
-            phone.meet(handset.startToken, isTrial: handset.isTrial, hasCard: handset.cardToken != nil)
+            phoneLog.notice("The phone is at \(handset.startToken?.prefix(6) ?? "no address", privacy: .public)")
+            phone.meet(handset.startToken == refused ? nil : handset.startToken, isTrial: handset.isTrial, hasCard: handset.cardToken != nil)
             if let card = handset.vanished { phone.vanished(card, now: now) }
             // An old card's token must not be taken for the new one's.
             if let card = handset.cardToken, card != handset.vanished, card != endedCard { phone.cardToken = card }
@@ -168,7 +172,7 @@ final class PhoneLink {
             case (_, 200): break
             // The card is gone: swiped away. It stays away for the day.
             case (.update, 410): phone.hide(true, now: now)
-            case (.start, 410): phone.startToken = nil; phone.forget()
+            case (.start, 410): (refused, phone.startToken) = (phone.startToken, nil); phone.forget()
             default:
                 phoneLog.error("The card was not sent: \(status, privacy: .public)")
                 phone.failed(push)
@@ -214,24 +218,39 @@ final class PhoneLink {
             }
             // This Mac asleep or off: after an hour the card stops claiming to be current.
             if aps.event != "end" { aps.stale = time + 3600 }
-            guard let token, let url = URL(string: "https://api.\(phone.isTrial ? "sandbox." : "")push.apple.com/3/device/\(token)") else { return 0 }
-            var request = URLRequest(url: url, timeoutInterval: 20)
-            request.httpMethod = "POST"
-            request.httpBody = try JSONEncoder().encode(Payload(aps: aps))
-            for (name, value) in ["authorization": "bearer \(try passport(now))", "apns-push-type": "liveactivity",
-                                  "apns-topic": "\(setup.topic).push-type.liveactivity", "apns-priority": priority] { request.setValue(value, forHTTPHeaderField: name) }
-            let (reply, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status != 200 { phoneLog.error("Apple says: \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)") }
-            // An address Apple doesn't know won't start working. Wait for the phone to give a new one.
-            if status == 400, case .start = push, String(decoding: reply, as: UTF8.self).contains("BadDeviceToken") { return 410 }
-            return status
+            guard let token else { return 0 }
+            let body = try JSONEncoder().encode(Payload(aps: aps))
+            // Apple runs a live and a test service, and an address works on one. After a change of builds the phone can still
+            // hold the other kind, so being unknown to one isn't the last word.
+            var status = 0
+            for trial in [phone.isTrial, !phone.isTrial] where trial == phone.isTrial || (trial ? setup.trialKey : setup.key) != nil {
+                status = try await post(body, to: token, trial: trial, priority: priority, now)
+                if status != Self.unknown { return status }
+            }
+            // It won't start working. Wait for the phone to give a new one.
+            if case .start = push { return 410 }
+            return 400
         } catch { return 0 }
     }
 
+    private static let unknown = -1
+
+    private func post(_ body: Data, to token: String, trial: Bool, priority: String, _ now: Date) async throws -> Int {
+        guard let url = URL(string: "https://api.\(trial ? "sandbox." : "")push.apple.com/3/device/\(token)") else { return 0 }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        for (name, value) in ["authorization": "bearer \(try passport(trial, now))", "apns-push-type": "liveactivity",
+                              "apns-topic": "\(setup.topic).push-type.liveactivity", "apns-priority": priority] { request.setValue(value, forHTTPHeaderField: name) }
+        let (reply, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status != 200 { phoneLog.error("Apple's \(trial ? "test" : "live", privacy: .public) service says: \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)") }
+        return status == 400 && String(decoding: reply, as: UTF8.self).contains("BadDeviceToken") ? Self.unknown : status
+    }
+
     /// What shows Apple who is sending. Good for an hour, and Apple minds a new one too often.
-    private func passport(_ now: Date) throws -> String {
-        guard let key = phone.isTrial ? setup.trialKey : setup.key else { throw CocoaError(.fileNoSuchFile) }
+    private func passport(_ trial: Bool, _ now: Date) throws -> String {
+        guard let key = trial ? setup.trialKey : setup.key else { throw CocoaError(.fileNoSuchFile) }
         if let old = passes[key.id], now.timeIntervalSince(old.made) < 2700 { return old.text }
         func plain(_ data: Data) -> String { data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
         let secret = try P256.Signing.PrivateKey(pemRepresentation: String(contentsOf: URL(filePath: NSString(string: key.file).expandingTildeInPath), encoding: .utf8))
