@@ -12,6 +12,12 @@ rm -rf /Applications/Underway.app
 ditto $app /Applications/Underway.app
 mkdir -p ~/.local/bin
 ln -sfn /Applications/Underway.app/Contents/Helpers/underway ~/.local/bin/underway
-open -g /Applications/Underway.app
+# Right after a quit macOS can still refuse (-600), so it is tried until the app runs.
+for _ in {1..20}; do
+  open -g /Applications/Underway.app 2>/dev/null || true
+  sleep 0.5
+  pgrep -f /Applications/Underway.app/Contents/MacOS/Underway >/dev/null && break
+done
+pgrep -f /Applications/Underway.app/Contents/MacOS/Underway >/dev/null || { print -u2 "Installed, but Underway doesn't start."; exit 1 }
 codesign --verify --deep --strict /Applications/Underway.app
 print "Installed. Try: underway start \"First thing\" --steps \"One,Two\""
