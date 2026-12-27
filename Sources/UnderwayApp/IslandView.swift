@@ -146,6 +146,8 @@ private struct Expanded: View {
                             }
                             AppMenu()
                         }
+                        // One piece while it moves, even when its mark or line changes on the way.
+                        .geometryGroup()
                         .transition(.opacity)
                 }
                 if shown.count > Board.most {

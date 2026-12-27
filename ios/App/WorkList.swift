@@ -20,6 +20,8 @@ struct WorkList: View {
                         Group {
                             if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) } else { Row(work: work) }
                         }
+                        // One piece while it moves, even when its mark or line changes on the way.
+                        .geometryGroup()
                         .transition(.opacity)
                     }
                 }
