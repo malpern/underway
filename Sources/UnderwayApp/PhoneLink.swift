@@ -108,7 +108,7 @@ final class PhoneLink {
 
     private func hear(_ letter: Letter, _ now: Date) {
         if letter.name == Letter.handset, let handset = letter.read(Handset.self) {
-            phoneLog.notice("The phone is at \(handset.startToken?.prefix(6) ?? "no address", privacy: .public)")
+            phoneLog.notice("The phone is at \(handset.startToken?.prefix(6) ?? "no address", privacy: .public), its card \(handset.cardToken?.prefix(6) ?? "none", privacy: .public), ours \(self.phone.cardToken?.prefix(6) ?? "none", privacy: .public)")
             phone.meet(handset.startToken == refused ? nil : handset.startToken, isTrial: handset.isTrial, hasCard: handset.cardToken != nil)
             if let card = handset.vanished { phone.vanished(card, now: now) }
             // An old card's token must not be taken for the new one's.

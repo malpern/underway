@@ -54,6 +54,41 @@ public protocol Mailbox: Sendable {
     func remove(_ names: [String]) async throws
 }
 
+/// Leaves what the phone has to say, one letter at a time and the newest last. Two on their way together can land in either order.
+public actor Outbox {
+    private let mail: any Mailbox
+    private let waits: [Double]
+    private var newest: Handset?
+    private var landed: Handset?
+    private var sending: Task<Bool, Never>?
+
+    /// The phone may only just be finding its network, so each letter gets a few tries.
+    public init(_ mail: any Mailbox, waits: [Double] = [0, 2, 6]) { (self.mail, self.waits) = (mail, waits) }
+
+    /// Whether the Mac can now read it, or something newer. Does nothing when it already can.
+    @discardableResult
+    public func leave(_ handset: Handset) async -> Bool {
+        newest = handset
+        let task = sending ?? Task { await send() }
+        sending = task
+        return await task.value
+    }
+
+    private func send() async -> Bool {
+        defer { sending = nil }
+        while newest != landed {
+            var isThere = false
+            for wait in waits where !isThere {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let handset = newest, let body = try? JSONEncoder().encode(handset) else { return false }
+                if (try? await mail.leave(Letter(Letter.handset, body))) != nil { (landed, isThere) = (handset, true) }
+            }
+            if !isThere { return false }
+        }
+        return true
+    }
+}
+
 public actor Cloud: Mailbox {
     public static let container = "iCloud.com.malpern.Underway"
 

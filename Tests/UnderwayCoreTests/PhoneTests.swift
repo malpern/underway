@@ -162,3 +162,38 @@ private actor FakeMail: Mailbox {
     await link.look()
     #expect(await mail.left[Letter.desk]?.read(Desk.self)?.isHidden == true)
 }
+
+/// Slow with the first letter, so a second sent beside it would overtake it.
+private actor SlowMail: Mailbox {
+    var last: Handset?, fails = 0, count = 0
+    init(fails: Int = 0) { self.fails = fails }
+    func news() -> [Letter] { [] }
+    func remove(_ names: [String]) {}
+    func leave(_ letter: Letter) async throws {
+        count += 1
+        if count == 1 { try await Task.sleep(for: .milliseconds(80)) }
+        if fails > 0 { fails -= 1; throw CocoaError(.fileWriteUnknown) }
+        last = letter.read(Handset.self)
+    }
+}
+
+@Test func theNewestWordFromThePhoneWins() async throws {
+    let mail = SlowMail(), outbox = Outbox(mail, waits: [0])
+    var old = Handset(); old.startToken = "s"; old.cardToken = "gone"
+    var new = old; new.cardToken = nil
+    async let first = outbox.leave(old)
+    while await mail.count == 0 { await Task.yield() }
+    let second = await outbox.leave(new)
+    #expect(await first && second)
+    #expect(await mail.last == new)
+    #expect(await outbox.leave(new))
+    #expect(await mail.count == 2)
+}
+
+@Test func aFailedWordFromThePhoneIsTriedAgain() async {
+    let mail = SlowMail(fails: 1), outbox = Outbox(mail, waits: [0])
+    var handset = Handset(); handset.startToken = "s"
+    #expect(await !outbox.leave(handset))
+    #expect(await outbox.leave(handset))
+    #expect(await mail.last == handset)
+}

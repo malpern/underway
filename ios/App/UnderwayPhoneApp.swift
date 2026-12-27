@@ -15,14 +15,12 @@ import Synchronization
 /// What this phone has told the Mac. Kept, because each telling says all of it.
 actor Told {
     static let shared = Told()
-    private let cloud = Cloud()
+    private let outbox = Outbox(Cloud())
     private var handset = UserDefaults.standard.data(forKey: "handset").flatMap { try? JSONDecoder().decode(Handset.self, from: $0) } ?? Handset()
-    private var isLate = true
 
     /// Leaves it in iCloud if it is news, or if the last try failed.
     @discardableResult
     func tell(_ change: @Sendable (inout Handset) -> Void = { _ in }) async -> Bool {
-        let old = handset
         #if DEBUG
         let isTrial = true
         #else
@@ -31,17 +29,10 @@ actor Told {
         // A TestFlight copy put over one from Xcode, or the other way round: Apple's addresses for one don't work for the other.
         if handset.isTrial != isTrial { (handset.startToken, handset.cardToken, handset.vanished, handset.isTrial) = (nil, nil, nil, isTrial) }
         change(&handset)
+        if let body = try? JSONEncoder().encode(handset) { UserDefaults.standard.set(body, forKey: "handset") }
         // Never ask for a card this phone couldn't open.
-        guard await hasKey() else { isLate = true; return false }
-        guard handset != old || isLate, let body = try? JSONEncoder().encode(handset) else { return true }
-        UserDefaults.standard.set(body, forKey: "handset")
-        isLate = true
-        // The phone may only just be finding its network again.
-        for wait in [0, 2, 6] {
-            try? await Task.sleep(for: .seconds(wait))
-            if (try? await cloud.leave(Letter(Letter.handset, body))) != nil { isLate = false; return true }
-        }
-        return false
+        guard await hasKey() else { return false }
+        return await outbox.leave(handset)
     }
 
     /// iOS drops the card when the app is updated, and tells nobody. Said here, so the Mac starts a new one.

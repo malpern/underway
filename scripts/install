@@ -6,6 +6,8 @@ slot=(); command -v build-slot >/dev/null && slot=(build-slot)
 $slot swift test --parallel >&2
 app=$(scripts/build-app)
 osascript -e 'if application id "com.malpern.Underway" is running then tell application id "com.malpern.Underway" to quit' >/dev/null 2>&1 || true
+# Opened while the old one is still quitting, the new one doesn't start.
+for _ in {1..50}; do pgrep -f /Applications/Underway.app/Contents/MacOS/Underway >/dev/null || break; sleep 0.1; done
 rm -rf /Applications/Underway.app
 ditto $app /Applications/Underway.app
 mkdir -p ~/.local/bin
