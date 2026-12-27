@@ -25,3 +25,4 @@ print "Uploading…"
 quietly xcodebuild -exportArchive -archivePath $out/Underway.xcarchive -exportPath $out/export -exportOptionsPlist $out/options.plist -allowProvisioningUpdates
 print "Uploaded build $number."
 if command -v testflight-status >/dev/null; then testflight-status 6852455417 IOS=$number --wait 20; fi
+print "The update takes the card off the phone until Underway is opened once. TestFlight may update by itself, so tell Micah."
