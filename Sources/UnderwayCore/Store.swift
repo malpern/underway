@@ -29,7 +29,7 @@ public struct Store: Sendable {
 
     public func all() -> [Work] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) })
+        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }, now: now())
     }
 
     public func find(_ name: String) throws -> Work {

@@ -78,7 +78,7 @@ public struct HerdWatch: Sendable {
         }
         for session in live.flatMap(\.sessions) where found[session.id]?.isRunning != true { turns[session.id] = nil }
         for work in found.values where work.isRunning { turns[work.id] = (work.started, now) }
-        work = Work.inOrder(Array(found.values))
+        work = Work.inOrder(Array(found.values), now: now)
         (hasHeard, silent, isLost) = (true, nil, false)
     }
 
@@ -112,6 +112,6 @@ public extension Work {
             if work.isSilent(at: now), agent.updated > work.updated { (work.line, work.updated) = (agent.line, agent.updated) }
             return work
         }
-        return inOrder(own + seen.filter { !covered.contains($0.id) })
+        return inOrder(own + seen.filter { !covered.contains($0.id) }, now: now)
     }
 }

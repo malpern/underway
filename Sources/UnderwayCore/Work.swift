@@ -85,15 +85,27 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
 
     /// What needs the person first, then what just finished, then the newest news.
     /// Questions wait their turn, oldest first, so a new one never pushes away the one being read.
-    public static func inOrder(_ all: [Work]) -> [Work] {
+    ///
+    /// What needs the person comes first. The rest is as in Claude's and Codex's own lists: the latest activity first.
+    /// Agents busy at this moment would trade places every few seconds, so among those the one asked last leads.
+    public static func inOrder(_ all: [Work], now: Date = Date()) -> [Work] {
         func rank(_ work: Work) -> Int {
-            switch work.state { case .needsYou: 0; case .stuck: 1; case .done: 2; case .working: work.isRunning ? 3 : 4 }
+            switch work.state {
+            case .needsYou: 0
+            case .stuck: 1
+            case .done: now.timeIntervalSince(work.updated) < fresh ? 2 : 4
+            case .working: work.isRunning ? 3 : 4
+            }
         }
         func asked(_ work: Work) -> Date { work.question?.asked ?? work.started }
+        func isBusy(_ work: Work) -> Bool { work.isRunning && now.timeIntervalSince(work.updated) < fresh }
         return all.sorted {
             rank($0) != rank($1) ? rank($0) < rank($1)
                 : $0.state == .needsYou ? (asked($0), $0.id) < (asked($1), $1.id)
-                : $0.isRunning ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
+                : isBusy($0) != isBusy($1) ? isBusy($0)
+                : isBusy($0) ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
         }
     }
+    /// Activity this recent counts as now.
+    static let fresh: TimeInterval = 120
 }

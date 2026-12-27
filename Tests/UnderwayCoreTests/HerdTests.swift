@@ -92,6 +92,23 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
     #expect(board.work.map(\.isRunning) == [true])
 }
 
+@Test func theLatestActivityComesFirst() throws {
+    func asked(_ id: String, _ state: String, quiet: TimeInterval, ago: TimeInterval) -> [String: Any] {
+        var one = session(id, state, quiet: quiet)
+        one["askedAt"] = (start - ago).ISO8601Format()
+        return one
+    }
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [asked("claude:waited-long", "waiting", quiet: 1800, ago: 2000), asked("claude:just-stopped", "waiting", quiet: 20, ago: 3000),
+                                 asked("claude:quiet", "active", quiet: 400, ago: 500), asked("claude:asked-first", "active", quiet: 2, ago: 2400),
+                                 asked("claude:asked-last", "active", quiet: 30, ago: 60)]), now: start)
+    let finished = reported(.done, session: nil, updated: start - 600)
+    #expect(Work.together([finished], watch.work, now: start).map(\.id)
+        == ["claude:asked-last", "claude:asked-first", "claude:quiet", "claude:just-stopped", "outcome", "claude:waited-long"])
+    // A finish is news for a moment.
+    #expect(Work.together([reported(.done, session: nil)], watch.work, now: start).first?.id == "outcome")
+}
+
 @Test func anAgentStoppedOnAQuestionNeedsYou() throws {
     var stopped = session("claude:1", "waiting", quiet: 7200)
     stopped["needs"] = "Asks permission: Pushing the branch"
@@ -154,7 +171,7 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     let resting = try #require(Card([seen(true)], now: start))
     #expect(resting.isAllDone && resting.isYourTurn == true && resting.others == 0)
     var other = seen(nil); (other.id, other.session) = ("codex:2", "codex:2")
-    let busy = try #require(Card(Work.inOrder([seen(true), other]), now: start))
+    let busy = try #require(Card(Work.inOrder([seen(true), other], now: start), now: start))
     #expect(!busy.isAllDone && busy.id == "codex:2" && busy.others == 0)
 
     var phone = PhoneCard(); phone.startToken = "s"
