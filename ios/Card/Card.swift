@@ -18,7 +18,7 @@ struct UnderwayCard: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) { Face(card: card, isStale: context.isStale).padding(.horizontal, 6).padding(.bottom, 4) }
             } compactLeading: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22).padding(.leading, 1) }
+                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true).padding(.leading, 1) }
             } compactTrailing: {
                 if let card {
                     Text(card.short).font(.system(size: 14, weight: .semibold)).monospacedDigit()
@@ -26,7 +26,7 @@ struct UnderwayCard: Widget {
                         .accessibilityLabel("\(card.title), \(card.short)")
                 }
             } minimal: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.short)") }
+                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.short)") }
             }
             .keylineTint(card?.state == .needsYou ? Tint.amber : nil)
         }
@@ -39,6 +39,7 @@ extension Card {
         case .needsYou: "Asks"
         case .stuck: "Stuck"
         case .done: "Done"
+        case .working where isYourTurn == true: "Yours"
         case .working where others > 0: "\(others + 1)"
         case .working where !steps.isEmpty: "\(min(step + 1, steps.count)) of \(steps.count)"
         case .working: "On"
@@ -57,7 +58,7 @@ private struct Face: View {
         if let card {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: card.state == .needsYou ? .top : .center, spacing: 12) {
-                    Mark(state: card.state, steps: card.steps.count, step: card.step, size: 36)
+                    Mark(state: card.state, steps: card.steps.count, step: card.step, size: 36, isYourTurn: card.isYourTurn == true)
                     if card.state == .needsYou {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
@@ -67,7 +68,7 @@ private struct Face: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(card.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                             Text(isStale && card.state == .working ? "No news from your Mac" : card.line).font(.system(size: 15))
-                                .foregroundStyle(.white.opacity(card.state == .working ? 0.65 : 0.92)).lineLimit(card.state == .working ? 1 : 3)
+                                .foregroundStyle(.white.opacity(card.state == .working ? 0.65 : 0.92)).lineLimit(card.state != .working ? 3 : card.steps.isEmpty ? 2 : 1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -76,7 +77,7 @@ private struct Face: View {
                 .accessibilityElement(children: .combine)
                 if card.isWaiting, let question = card.question { choices(card, question).padding(.top, 12) }
                 if card.state == .working {
-                    if !card.steps.isEmpty { StepBar(steps: card.steps, step: card.step).padding(.top, 13) }
+                    if !card.steps.isEmpty, card.isYourTurn != true { StepBar(steps: card.steps, step: card.step).padding(.top, 13) }
                     if card.others > 0 { others(card).padding(.top, 8) }
                 }
             }
@@ -87,7 +88,7 @@ private struct Face: View {
     }
 
     @ViewBuilder private func time(_ card: Card) -> some View {
-        if let took = card.took { Text(took) } else if !isDimmed, !isStale, card.state == .working {
+        if let took = card.took { Text(took) } else if !isDimmed, !isStale, card.state == .working, card.isYourTurn != true {
             Text(card.started, style: .timer).multilineTextAlignment(.trailing).frame(width: 64, alignment: .trailing)
         }
     }

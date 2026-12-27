@@ -39,7 +39,7 @@ final class PhoneLink {
     private var shared: Desk?
     private var pictures: Set<String> = []
     private var isLooking = false, lookAgain = false, isSharing = false, isSending = false
-    private var lookedAt = Date.distantPast, retryAfter = Date.distantPast
+    private var lookedAt = Date.distantPast, retryAfter = Date.distantPast, sharedAt = Date.distantPast
     private var passes: [String: (text: String, made: Date)] = [:]
 
     static func setup(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Setup? {
@@ -126,8 +126,8 @@ final class PhoneLink {
 
     /// Leaves the work where the phone's app can read it.
     private func share() async {
-        let desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()))
-        guard !isSharing, desk != shared, let body = try? JSONEncoder().encode(desk) else { return }
+        let desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        guard !isSharing, desk != shared, shared.map({ !desk.isSmallNews(after: $0) }) ?? true || Date().timeIntervalSince(sharedAt) > 30, let body = try? JSONEncoder().encode(desk) else { return }
         isSharing = true
         defer { isSharing = false }
         do {
@@ -141,7 +141,7 @@ final class PhoneLink {
                 pictures.insert(id)
             }
             try await mail.leave(Letter(Letter.desk, body))
-            shared = desk
+            (shared, sharedAt) = (desk, Date())
             let over = pictures.subtracting(asked.keys)
             try await mail.remove(over.map(Letter.picture))
             pictures.subtract(over)

@@ -13,6 +13,9 @@ struct WorkList: View {
                     if model.reach == .offline, !model.work.isEmpty {
                         Label("Offline. This may be out of date.", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
                     }
+                    if model.isPartial, !model.work.isEmpty {
+                        Text("Little Herd isn’t answering on your Mac, so some tasks may be missing.").font(.subheadline).foregroundStyle(.secondary)
+                    }
                     ForEach(model.work) { work in
                         Group {
                             if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) } else { Row(work: work) }
@@ -56,7 +59,7 @@ private struct Nothing: View {
     var body: some View {
         switch model.reach {
         case .looking: ProgressView()
-        case .fine: ContentUnavailableView("Nothing under way", systemImage: "circle.dashed", description: Text("Work appears here when an agent starts it."))
+        case .fine: ContentUnavailableView("Nothing under way", systemImage: "circle.dashed", description: Text(model.isPartial ? "Little Herd isn’t answering on your Mac, so some tasks may be missing." : "Work appears here when an agent starts it."))
         case .noMac: ContentUnavailableView("Waiting for your Mac", systemImage: "macbook.and.iphone",
             description: Text("Open Underway on a Mac that uses the same Apple Account. The two find each other through iCloud."))
         case .noAccount: ContentUnavailableView("Sign in to iCloud", systemImage: "icloud.slash",
@@ -72,7 +75,7 @@ private struct Row: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 12) {
-                    Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36)
+                    Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(work.title).font(.headline)
                         Text(work.subtitle(at: context.date)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
@@ -81,7 +84,7 @@ private struct Row: View {
                     Text(work.elapsed(at: context.date)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
                 }
                 .accessibilityElement(children: .combine)
-                if work.state == .working, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }
+                if work.isRunning, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }
             }
         }
     }

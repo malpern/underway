@@ -41,12 +41,12 @@ public struct Store: Sendable {
     }
 
     @discardableResult
-    public func start(_ title: String, steps: [String] = [], agent: String? = nil, line: String = "") throws -> Work {
+    public func start(_ title: String, steps: [String] = [], agent: String? = nil, line: String = "", session: String? = nil) throws -> Work {
         let id = Self.slug(title)
         guard !id.isEmpty else { throw Problem("The title needs at least one letter or number.") }
         let time = now()
         let work = Work(id: id, title: title, agent: agent, steps: steps, step: 0, line: line,
-                        state: .working, question: nil, started: time, updated: time)
+                        state: .working, question: nil, started: time, updated: time, session: session)
         return try locked { try write(work) }
     }
 

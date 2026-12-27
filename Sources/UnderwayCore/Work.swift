@@ -36,17 +36,33 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public var question: Question?
     public var started: Date
     public var updated: Date
+    /// The conversation it belongs to, as Little Herd names it: `claude:…` or `codex:…`.
+    public var session: String?
+    /// The machine it runs on, when that isn't this Mac.
+    public var place: String?
+    /// The agent has stopped and waits for the person's next message. Quieter than a question. Not a state of its own,
+    /// so a phone app from before this can still read the rest.
+    public var isYourTurn: Bool?
+
+    /// An agent is busy with it now.
+    public var isRunning: Bool { state == .working && isYourTurn != true }
 
     /// Quiet for this long, a working agent is reported as silent, never as busy.
     public static let silence: TimeInterval = 600
 
     public func isSilent(at now: Date) -> Bool {
-        state == .working && now.timeIntervalSince(updated) >= Self.silence
+        isRunning && now.timeIntervalSince(updated) >= Self.silence
     }
 
     public func subtitle(at now: Date) -> String {
+        let text = words(at: now)
+        return state == .working ? place.map { "\($0) · \(text)" } ?? text : text
+    }
+
+    private func words(at now: Date) -> String {
         switch state {
         case .needsYou: question?.text ?? line
+        case .working where isYourTurn == true: "Your turn"
         case .working where isSilent(at: now): "No update for \(Self.span(now.timeIntervalSince(updated)))"
         default: line.isEmpty ? (steps.indices.contains(step) ? steps[step] : "Working") : line
         }
@@ -55,7 +71,9 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public func elapsed(at now: Date) -> String {
         let end = state == .done ? updated : now
         let seconds = max(0, Int(end.timeIntervalSince(started)))
-        if state == .done || seconds >= 3600 { return Self.span(TimeInterval(seconds)) }
+        // A clock running beside "Your turn" would press.
+        if !isRunning, state == .working || state == .done { return Self.span(TimeInterval(seconds)) }
+        if seconds >= 3600 { return Self.span(TimeInterval(seconds)) }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
@@ -69,13 +87,13 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     /// Questions wait their turn, oldest first, so a new one never pushes away the one being read.
     public static func inOrder(_ all: [Work]) -> [Work] {
         func rank(_ work: Work) -> Int {
-            switch work.state { case .needsYou: 0; case .stuck: 1; case .done: 2; case .working: 3 }
+            switch work.state { case .needsYou: 0; case .stuck: 1; case .done: 2; case .working: work.isRunning ? 3 : 4 }
         }
         func asked(_ work: Work) -> Date { work.question?.asked ?? work.started }
         return all.sorted {
             rank($0) != rank($1) ? rank($0) < rank($1)
                 : $0.state == .needsYou ? (asked($0), $0.id) < (asked($1), $1.id)
-                : $0.state == .working ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
+                : $0.isRunning ? ($0.started, $0.id) > ($1.started, $1.id) : ($0.updated, $0.id) > ($1.updated, $1.id)
         }
     }
 }

@@ -11,6 +11,7 @@ Underway puts a small island at the top of your Mac's screen, around the notch o
 - **Black and white while work goes on.** Amber means it needs you. Green means it's ready.
 - **No made-up percentages.** The ring has one part for each step. The step under way glows, and work that goes quiet for ten minutes says so.
 - **Questions you can decide on.** Why it matters, what each choice leads to, which one the agent recommends, and a picture if it helps.
+- **Every agent, on every machine.** With [Little Herd](https://github.com/malpern/little-herd) watching from the same Mac, every Claude Code and Codex conversation it sees is here by itself, on this Mac or another. When an agent stops, its row says it's your turn.
 - **It stays out of the way.** It opens by itself only for a question, a problem or a finish, and disappears when there is no work.
 
 ## Install
@@ -46,6 +47,8 @@ underway done   "New checkout" "Live, and ready to try"
 
 ## How it works
 
-Each piece of work is one small file in `~/Library/Application Support/Underway/work`. The command writes it and the app watches the folder. On its own, nothing leaves your Mac. If you use the iPhone app, your work is also kept in your own private iCloud, so your phone can read it. The card's updates are encrypted before they go through Apple's notification service. iCloud encrypts what it stores too, but only Advanced Data Protection keeps Apple from holding a key.
+Each piece of work is one small file in `~/Library/Application Support/Underway/work`. The command writes it and the app watches the folder. If Little Herd is watching from this Mac, Underway asks its server every five seconds what each agent is doing. That request never leaves the Mac. Work an agent reports and the conversation it came from are shown as one, because Claude Code and Codex tell the command which conversation runs it.
+
+On its own, nothing leaves your Mac. If you use the iPhone app, your work is also kept in your own private iCloud, so your phone can read it. The card's updates are encrypted before they go through Apple's notification service. iCloud encrypts what it stores too, but only Advanced Data Protection keeps Apple from holding a key.
 
 `swift test` runs the tests. MIT license.

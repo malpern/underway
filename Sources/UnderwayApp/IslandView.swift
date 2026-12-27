@@ -36,7 +36,7 @@ struct IslandView: View {
                         .accessibilityAction(.escape) { board.dismiss() }
                         .transition(arrival)
                 } else if let lead = board.lead {
-                    Rest(lead: lead, others: board.work.count - 1, height: layout.rest.height)
+                    Rest(lead: lead, others: board.work.filter { $0.isRunning && $0.id != lead.id }.count, height: layout.rest.height)
                         .accessibilityAction { board.openByHand() }
                         .transition(arrival)
                 }
@@ -110,6 +110,7 @@ private struct Rest: View {
         case .needsYou: "Needs you"
         case .stuck: "Stuck"
         case .done: "Done"
+        case .working where !lead.isRunning: "Your turn"
         case .working where others > 0: "\(others + 1) running"
         case .working where !lead.steps.isEmpty: "\(min(lead.step + 1, lead.steps.count)) of \(lead.steps.count)"
         case .working: "Working"
@@ -128,14 +129,20 @@ private struct Expanded: View {
                 ForEach(shown.prefix(Board.most)) { work in
                     Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
-                            Button("Remove \u{201C}\(work.title)\u{201D}") { board.remove(work) }
-                            Divider()
+                            // Little Herd's own rows go when the agent does.
+                            if work.id != work.session {
+                                Button("Remove \u{201C}\(work.title)\u{201D}") { board.remove(work) }
+                                Divider()
+                            }
                             AppMenu()
                         }
                         .transition(.opacity)
                 }
                 if shown.count > Board.most {
                     Text("and \(shown.count - Board.most) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
+                }
+                if board.isPartial {
+                    Text("Little Herd isn\u{2019}t answering, so some tasks may be missing.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
                 }
             }
         }
@@ -161,7 +168,7 @@ private struct Row: View {
                 Button(action: pick) { line }.buttonStyle(.plain).accessibilityHint("Shows the choices")
             } else {
                 line
-                if showsSteps, work.state == .working, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
+                if showsSteps, work.isRunning, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
             }
         }
         .foregroundStyle(.white)
@@ -191,7 +198,7 @@ private struct Row: View {
     }
 
     private var spoken: String {
-        switch work.state { case .needsYou: "needs you"; case .stuck: "stuck"; case .done: "done"; case .working: "working" }
+        switch work.state { case .needsYou: "needs you"; case .stuck: "stuck"; case .done: "done"; case .working: work.isRunning ? "working" : "waiting" }
     }
 }
 
@@ -382,15 +389,16 @@ struct Mark: View {
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)
+            case .working where !work.isRunning: badge("bubble.left.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working: Ring(count: max(1, work.steps.count), current: work.steps.isEmpty ? 0 : work.step, isOpenEnded: work.steps.isEmpty)
             }
         }
         .frame(width: size, height: size)
     }
 
-    private func badge(_ symbol: String, _ color: Color) -> some View {
+    private func badge(_ symbol: String, _ color: Color, _ ink: Color = .black) -> some View {
         Circle().fill(color).overlay {
-            Image(systemName: symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.black)
+            Image(systemName: symbol).font(.system(size: size * (ink == .black ? 0.5 : 0.44), weight: .bold)).foregroundStyle(ink)
         }
     }
 }

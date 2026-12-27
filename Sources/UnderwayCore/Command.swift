@@ -35,14 +35,25 @@ public struct Command: Sendable {
     """
 
     let store: Store
+    /// The conversation the command was run from.
+    let session: String?
     let pause: @Sendable () async -> Void
     let now: @Sendable () -> Date
 
-    public init(store: Store, now: @escaping @Sendable () -> Date = { Date() },
+    public init(store: Store, session: String? = nil, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }) {
         self.store = store
+        self.session = session
         self.now = now
         self.pause = pause
+    }
+
+    /// Claude Code and Codex both tell the commands they run which conversation they are in.
+    public static func session(in environment: [String: String]) -> String? {
+        for (name, agent) in [("CLAUDE_CODE_SESSION_ID", "claude"), ("CODEX_THREAD_ID", "codex")] {
+            if let id = environment[name], !id.isEmpty { return "\(agent):\(id)" }
+        }
+        return nil
     }
 
     public func run(_ arguments: [String]) async -> Result {
@@ -80,7 +91,7 @@ public struct Command: Sendable {
 
         switch verb {
         case "start":
-            let work = try store.start(words[0], steps: list("--steps"), agent: flags["--agent"], line: words.count > 1 ? words[1] : "")
+            let work = try store.start(words[0], steps: list("--steps"), agent: flags["--agent"], line: words.count > 1 ? words[1] : "", session: session)
             return Result(output: work.id, status: 0)
         case "update":
             guard words.count > 1 || flags["--step"] != nil else { throw Store.Problem("Say what is happening, or give --step.") }

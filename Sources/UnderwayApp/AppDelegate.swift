@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var board: Board?
     private var island: IslandController?
     private var phone: PhoneLink?
+    private var herd: HerdLink?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = Store(folder: Store.standardFolder())
@@ -13,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.board = board
         island = IslandController(board: board)
         board.watch()
+        herd = HerdLink(board: board)
+        herd?.start()
         if Cloud.isAvailable, let setup = PhoneLink.setup() {
             phone = PhoneLink(setup, board: board, store: store, mail: Cloud())
             phone?.start()

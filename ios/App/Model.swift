@@ -11,6 +11,8 @@ final class Model {
     private(set) var work: [Work] = []
     private(set) var reach = Reach.looking
     private(set) var isHidden = false
+    /// Little Herd isn't answering on the Mac, so tasks may be missing.
+    private(set) var isPartial = false
     /// An answer on its way: the question, and the choice.
     private(set) var sending: (question: String, option: String)?
     /// It is in iCloud, but the Mac hasn't taken it yet.
@@ -75,7 +77,7 @@ final class Model {
         let isThere = Activity<CardAttributes>.activities.contains { $0.activityState == .active || $0.activityState == .stale }
         new.showing = isHidden ? .hidden : isThere ? .card : .none
         new.opened = CardKey.opened
-        new.isBusy = work.contains { $0.state != .done }
+        new.isBusy = work.contains { $0.state != .done && $0.isYourTurn != true }
         health = new
     }
 
@@ -88,6 +90,7 @@ final class Model {
             hasDesk = true
             if work != desk.work { work = desk.work }
             isHidden = desk.isHidden
+            isPartial = desk.isPartial == true
             if let sending, !desk.work.contains(where: { $0.state == .needsYou && $0.question?.id == sending.question }) {
                 (self.sending, isWaitingForMac) = (nil, false)
                 landed += 1

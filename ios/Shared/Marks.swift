@@ -6,6 +6,7 @@ struct Mark: View {
     let steps: Int
     let step: Int
     let size: CGFloat
+    var isYourTurn = false
 
     var body: some View {
         Group {
@@ -13,6 +14,7 @@ struct Mark: View {
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)
+            case .working where isYourTurn: badge("bubble.left.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working: ring
             }
         }
@@ -20,8 +22,8 @@ struct Mark: View {
         .accessibilityHidden(true)
     }
 
-    private func badge(_ symbol: String, _ color: Color) -> some View {
-        Circle().fill(color).overlay { Image(systemName: symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(.black) }
+    private func badge(_ symbol: String, _ color: Color, _ ink: Color = .black) -> some View {
+        Circle().fill(color).overlay { Image(systemName: symbol).font(.system(size: size * (ink == .black ? 0.5 : 0.44), weight: .bold)).foregroundStyle(ink) }
     }
 
     private var ring: some View {

@@ -10,7 +10,21 @@ public struct Desk: Codable, Equatable, Sendable {
     public var key: String
     public var work: [Work]
     public var isHidden: Bool
-    public init(key: String, work: [Work], isHidden: Bool) { (self.key, self.work, self.isHidden) = (key, work, isHidden) }
+    /// Little Herd has stopped answering, so only what agents report is here.
+    public var isPartial: Bool?
+    public init(key: String, work: [Work], isHidden: Bool, isPartial: Bool? = nil) { (self.key, self.work, self.isHidden, self.isPartial) = (key, work, isHidden, isPartial) }
+
+    /// Only what agents are doing moved on. That happens every few seconds, and can wait a little.
+    public func isSmallNews(after old: Desk) -> Bool {
+        func plain(_ desk: Desk) -> Desk {
+            var desk = desk
+            for index in desk.work.indices where desk.work[index].session != nil && desk.work[index].isRunning {
+                (desk.work[index].line, desk.work[index].updated) = ("", .distantPast)
+            }
+            return desk
+        }
+        return plain(self) == plain(old)
+    }
 }
 
 /// What the phone leaves for the Mac: where to send the card, and whether it is wanted.

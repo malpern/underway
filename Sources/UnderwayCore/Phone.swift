@@ -43,6 +43,8 @@ public struct Card: Codable, Hashable, Sendable {
     public var question: String?
     public var options: [String]
     public var recommended: String?
+    /// Nothing runs any more, and the newest of it waits for the person's next message.
+    public var isYourTurn: Bool?
 
     /// Work silent for this long is taken for dead, so it doesn't hold the card up all day.
     static let forgotten: TimeInterval = 7200
@@ -51,7 +53,7 @@ public struct Card: Codable, Hashable, Sendable {
 
     public init?(_ all: [Work], now: Date) {
         var live = all.filter { $0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten }
-        let isBusy = live.contains { $0.state != .done }
+        let isBusy = live.contains { $0.state != .done && $0.isYourTurn != true }
         live.removeAll { isBusy && $0.state == .done && now.timeIntervalSince($0.updated) > Self.news }
         guard let lead = live.first else { return nil }
         // Apple allows four kilobytes in all, sealed.
@@ -64,7 +66,9 @@ public struct Card: Codable, Hashable, Sendable {
         state = lead.state
         started = lead.started
         took = lead.state == .done ? lead.elapsed(at: now) : nil
-        others = live.count - 1
+        // Said as "more running", so only what runs is counted.
+        others = live.filter { $0.isRunning && $0.id != lead.id }.count
+        isYourTurn = lead.isYourTurn
         isAllDone = !isBusy
         let open = lead.state == .needsYou ? lead.question : nil
         question = open?.id
@@ -94,6 +98,8 @@ public struct PhoneCard: Codable, Equatable, Sendable {
 
     /// Ordinary news waits this long, so a chatty agent doesn't use up what Apple allows.
     static let pace: TimeInterval = 15
+    /// What an agent happens to be doing changes all the time, and matters less than what it chose to report.
+    static let idlePace: TimeInterval = 60
     /// How long a finished card stays, and an empty one, in case more work follows.
     static let afterDone: TimeInterval = 900, afterEmpty: TimeInterval = 120
     /// Apple ends a card after eight hours, so it is replaced a little before.
@@ -153,8 +159,8 @@ public struct PhoneCard: Codable, Equatable, Sendable {
             return .end
         }
         guard let card, card != sent else { return nil }
-        let soon = card.state != sent?.state || card.question != sent?.question
-        guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= Self.pace else { return nil }
+        let soon = card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
+        guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
         (sent, sentAt) = (card, now)
         return .update(card, soon: soon)
     }

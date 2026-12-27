@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import UnderwayApp
+@testable import UnderwayCore
+
+private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+private func session(_ id: String, _ state: String, quiet: TimeInterval = 0, at now: Date = start, activity: String? = nil) -> [String: Any] {
+    var session: [String: Any] = ["id": id, "short": "x", "provider": String(id.prefix { $0 != ":" }), "state": state, "title": "Task \(id)",
+                                  "updatedAt": now.addingTimeInterval(-quiet).ISO8601Format()]
+    session["activity"] = activity
+    return session
+}
+
+private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airState: String = "live") throws -> Data {
+    func machine(_ name: String, _ isWatcher: Bool, _ state: String, _ sessions: [[String: Any]]) -> [String: Any] {
+        ["id": name, "name": name, "shortName": name, "isWatcher": isWatcher, "state": state, "volumes": [], "sessions": sessions]
+    }
+    return try JSONSerialization.data(withJSONObject: ["version": 1, "watcher": "Mini", "machines": [machine("Mini", true, "live", mini), machine("air", false, airState, air)]])
+}
+
+@Test func everyRunningAgentOnEveryMachineIsShown() throws {
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [session("claude:1", "active", activity: "Running tests"), session("claude:2", "completed"), session("claude:3", "stalled")],
+                          air: [session("codex:4", "active", activity: "Reading files")]), now: start)
+    #expect(watch.work.map(\.id) == ["claude:1", "codex:4"])
+    #expect(watch.work.map { $0.subtitle(at: start) } == ["Running tests", "Air · Reading files"])
+    #expect(watch.work.map(\.isRunning) == [true, true])
+    // Asleep or out of reach: what it last said is no longer known to be true.
+    try watch.hear(answer(air: [session("codex:4", "active")], airState: "stale"), now: start + 5)
+    #expect(watch.work.isEmpty)
+}
+
+@Test func anAgentThatStopsIsYourTurnForAnHour() throws {
+    var watch = HerdWatch()
+    try watch.hear(answer(air: [session("codex:4", "waiting", quiet: 60)]), now: start)
+    let work = try #require(watch.work.first)
+    #expect(!work.isRunning && !work.isSilent(at: start + 3000) && work.subtitle(at: start) == "Air · Your turn" && work.elapsed(at: start) == "1 min")
+    try watch.hear(answer(air: [session("codex:4", "waiting", quiet: 3601)]), now: start)
+    #expect(watch.work.isEmpty)
+}
+
+@Test func aTurnIsTimedFromWhenItBegan() throws {
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [session("claude:1", "waiting", quiet: 600)]), now: start)
+    try watch.hear(answer(mini: [session("claude:1", "active", at: start + 5)]), now: start + 5)
+    try watch.hear(answer(mini: [session("claude:1", "active", at: start + 90)]), now: start + 90)
+    #expect(watch.work.first?.started == start + 5)
+}
+
+@Test func silenceFromLittleHerdIsSaidNotShownAsNothingRunning() throws {
+    var watch = HerdWatch()
+    watch.miss(now: start)
+    #expect(!watch.isLost) // It never answered, so nothing is missing.
+    try watch.hear(answer(mini: [session("claude:1", "active")]), now: start)
+    watch.miss(now: start + 30)
+    #expect(!watch.isLost && watch.work.count == 1)
+    watch.miss(now: start + 60)
+    #expect(watch.isLost && watch.work.isEmpty)
+    #expect((try? watch.hear(Data("not found".utf8), now: start + 65)) == nil)
+    #expect(watch.isLost)
+    try watch.hear(answer(), now: start + 70)
+    #expect(!watch.isLost)
+}
+
+private func reported(_ state: Work.State, session: String?, updated: Date = start) -> Work {
+    var work = Work(id: "outcome", title: "Outcome", agent: nil, steps: ["Build", "Ship"], step: 1, line: "Shipping", state: state, question: nil, started: start, updated: updated)
+    work.session = session
+    return work
+}
+
+private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date = start) -> Work {
+    var work = Work(id: "claude:1", title: "Chat", agent: "Claude", steps: [], step: 0, line: line, state: .working, question: nil, started: start, updated: updated)
+    (work.session, work.isYourTurn, work.place) = ("claude:1", yours, "Air")
+    return work
+}
+
+@Test func reportedWorkAndItsConversationAreOnePiece() throws {
+    var both = Work.together([reported(.working, session: "claude:1")], [seen(nil)], now: start)
+    #expect(both.map(\.title) == ["Outcome"] && both[0].subtitle(at: start) == "Air · Shipping" && both[0].steps.count == 2)
+    // Quiet for a while, but its agent isn't.
+    both = Work.together([reported(.working, session: "claude:1")], [seen(nil, updated: start + 700)], now: start + 700)
+    #expect(both[0].subtitle(at: start + 700) == "Air · Running tests" && both[0].step == 1)
+    both = Work.together([reported(.working, session: "claude:1")], [seen(true)], now: start)
+    #expect(both.count == 1 && !both[0].isRunning)
+    // A question is never made quieter, and a finish gives way only to new work.
+    both = Work.together([reported(.needsYou, session: "claude:1")], [seen(true)], now: start)
+    #expect(both.map(\.state) == [.needsYou] && both[0].isYourTurn == nil)
+    #expect(Work.together([reported(.done, session: "claude:1")], [seen(true)], now: start).count == 1)
+    #expect(Work.together([reported(.done, session: "claude:1")], [seen(nil)], now: start).count == 2)
+    // Someone else's work stays apart, and what waits comes last.
+    #expect(Work.together([reported(.working, session: nil)], [seen(true)], now: start).map(\.title) == ["Outcome", "Chat"])
+}
+
+@Test func theCommandKnowsItsConversation() async throws {
+    #expect(Command.session(in: ["CLAUDE_CODE_SESSION_ID": "a"]) == "claude:a")
+    #expect(Command.session(in: ["CODEX_THREAD_ID": "b"]) == "codex:b")
+    #expect(Command.session(in: ["CLAUDE_CODE_SESSION_ID": ""]) == nil)
+    let folder = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder)
+    _ = await Command(store: store, session: "claude:a").run(["start", "Outcome"])
+    _ = await Command(store: store, session: nil).run(["update", "Outcome", "more"])
+    #expect(try store.find("Outcome").session == "claude:a")
+}
+
+@Test func agentsWaitingForYouDoNotHoldTheCard() throws {
+    let resting = try #require(Card([seen(true)], now: start))
+    #expect(resting.isAllDone && resting.isYourTurn == true && resting.others == 0)
+    var other = seen(nil); (other.id, other.session) = ("codex:2", "codex:2")
+    let busy = try #require(Card(Work.inOrder([seen(true), other]), now: start))
+    #expect(!busy.isAllDone && busy.id == "codex:2" && busy.others == 0)
+
+    var phone = PhoneCard(); phone.startToken = "s"
+    #expect(phone.next([seen(true)], now: start) == nil)
+    #expect(phone.next([seen(nil)], now: start) != nil); phone.cardToken = "c"
+    // What an agent happens to be doing can wait longer than what it chose to say.
+    #expect(phone.next([seen(nil, line: "Reading")], now: start + 30) == nil)
+    #expect(phone.next([seen(nil, line: "Reading")], now: start + 61) != nil)
+    #expect(phone.next([seen(true)], now: start + 62) != nil)
+    #expect(phone.next([seen(true)], now: start + 1000) == .end)
+}
+
+@Test func onlyRealNewsGoesToICloudAtOnce() {
+    let old = Desk(key: "k", work: [seen(nil)], isHidden: false)
+    #expect(Desk(key: "k", work: [seen(nil, line: "Reading", updated: start + 9)], isHidden: false).isSmallNews(after: old))
+    #expect(!Desk(key: "k", work: [seen(true)], isHidden: false).isSmallNews(after: old))
+    #expect(!Desk(key: "k", work: [], isHidden: false).isSmallNews(after: old))
+}
+
+@MainActor @Test func whatLittleHerdSeesNeverOpensTheIsland() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let board = Board(store: Store(folder: folder), tell: { Issue.record("disturbed for \($0.title)") })
+    var watch = HerdWatch()
+    for (index, state) in ["active", "waiting", "active", "completed"].enumerated() {
+        try watch.hear(answer(mini: [session("claude:1", state, at: Date())]), now: Date())
+        board.see(watch)
+        #expect(!board.isOpen && board.work.count == (index == 3 ? 0 : 1))
+    }
+}

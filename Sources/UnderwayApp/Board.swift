@@ -8,6 +8,8 @@ import SwiftUI
 final class Board {
     private(set) var work: [Work] = []
     private(set) var isOpen = false
+    /// Little Herd has stopped answering, so only what agents report is here.
+    private(set) var isPartial = false
     /// Work the island opened by itself to announce. Nil when the person opened it.
     private(set) var announced: String?
 
@@ -26,6 +28,8 @@ final class Board {
     @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var pointerInside = false
     @ObservationIgnored private var loaded = false
+    /// What Little Herd sees. None of it opens the island: only an agent's own question, problem or finish does.
+    @ObservationIgnored private var seen: [Work] = []
     @ObservationIgnored private var isHeld = false
     /// News that came while a question was up. It gets its turn afterwards.
     @ObservationIgnored private var waiting: Set<String> = []
@@ -64,7 +68,7 @@ final class Board {
 
     func reload() {
         let old = Dictionary(uniqueKeysWithValues: work.map { ($0.id, $0) })
-        let fresh = store.all()
+        let fresh = Work.together(store.all(), seen, now: Date())
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
         let all = fresh.filter { $0.state != .working && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
@@ -81,6 +85,12 @@ final class Board {
             announce(news)
         }
         loaded = true
+    }
+
+    func see(_ herd: HerdWatch) {
+        seen = herd.work
+        if isPartial != herd.isLost { isPartial = herd.isLost }
+        reload()
     }
 
     private func announce(_ news: Work) {
