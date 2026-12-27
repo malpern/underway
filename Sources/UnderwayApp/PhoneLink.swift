@@ -71,7 +71,8 @@ final class PhoneLink {
                 self.send()
                 let isAsking = self.board.work.contains { $0.state == .needsYou }
                 // Looking leaves the work as well. Otherwise leave whatever changed while the last was on its way.
-                if Date().timeIntervalSince(self.lookedAt) > (isAsking ? 14 : 300) { await self.look() } else { await self.share() }
+                let now = Date()
+                if now.timeIntervalSince(self.lookedAt) > self.phone.patience(isAsking: isAsking, now: now) { await self.look() } else { await self.share() }
                 try? await Task.sleep(for: .seconds(15))
             }
         }

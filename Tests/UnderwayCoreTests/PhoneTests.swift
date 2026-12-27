@@ -65,6 +65,16 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(back.next([work("A", at: start)], now: start + 61) != nil)
 }
 
+@Test func theMacLooksOftenWhileThePersonMayBeWaiting() {
+    var phone = paired()
+    #expect(phone.patience(isAsking: false, now: start) == 300)
+    #expect(phone.patience(isAsking: true, now: start) < 15)
+    phone.hide(true, now: start)
+    #expect(phone.patience(isAsking: false, now: start + 1) < 15)
+    phone.hide(false, now: start + 2)
+    #expect(phone.patience(isAsking: false, now: start + 3) == 300)
+}
+
 @Test func onlyThePersonTakingItAwayHidesIt() {
     var phone = paired()
     _ = phone.next([work("A", at: start)], now: start); phone.cardToken = "c"

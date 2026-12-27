@@ -103,6 +103,10 @@ public struct PhoneCard: Codable, Equatable, Sendable {
 
     public func isHidden(at now: Date) -> Bool { hiddenUntil.map { now < $0 } ?? false }
 
+    /// How long the Mac may go without reading what the phone left. iCloud's nudges can be minutes late,
+    /// which is too long for someone who has just answered, or asked for the card back.
+    public func patience(isAsking: Bool, now: Date) -> TimeInterval { isAsking || isHidden(at: now) ? 14 : 300 }
+
     public mutating func hide(_ hidden: Bool, now: Date, calendar: Calendar = .current) {
         hiddenUntil = hidden ? calendar.nextDate(after: now, matching: DateComponents(hour: 4), matchingPolicy: .nextTime) : nil
         if hidden { forget() }
