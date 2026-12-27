@@ -104,7 +104,7 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
                                  asked("claude:asked-last", "active", quiet: 30, ago: 60)]), now: start)
     let finished = reported(.done, session: nil, updated: start - 600)
     #expect(Work.together([finished], watch.work, now: start).map(\.id)
-        == ["claude:asked-last", "claude:asked-first", "claude:quiet", "claude:just-stopped", "outcome", "claude:waited-long"])
+        == ["claude:asked-last", "claude:asked-first", "claude:just-stopped", "claude:quiet", "outcome", "claude:waited-long"])
     // A finish is news for a moment.
     #expect(Work.together([reported(.done, session: nil)], watch.work, now: start).first?.id == "outcome")
 }

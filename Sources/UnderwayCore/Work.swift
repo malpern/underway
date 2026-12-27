@@ -83,18 +83,17 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)m"
     }
 
-    /// What needs the person first, then what just finished, then the newest news.
+    /// What needs the person comes first, then what just finished. The rest is as in Claude's and Codex's own lists: the
+    /// latest activity first, running or not.
     /// Questions wait their turn, oldest first, so a new one never pushes away the one being read.
-    ///
-    /// What needs the person comes first. The rest is as in Claude's and Codex's own lists: the latest activity first.
     /// Agents busy at this moment would trade places every few seconds, so among those the one asked last leads.
     public static func inOrder(_ all: [Work], now: Date = Date()) -> [Work] {
         func rank(_ work: Work) -> Int {
             switch work.state {
             case .needsYou: 0
             case .stuck: 1
-            case .done: now.timeIntervalSince(work.updated) < fresh ? 2 : 4
-            case .working: work.isRunning ? 3 : 4
+            case .done: now.timeIntervalSince(work.updated) < fresh ? 2 : 3
+            case .working: 3
             }
         }
         func asked(_ work: Work) -> Date { work.question?.asked ?? work.started }

@@ -11,7 +11,7 @@ Underway puts a small island at the top of your Mac's screen, around the notch o
 - **Black and white while work goes on.** Amber means it needs you. Green means it's ready.
 - **No made-up percentages.** The ring has one part for each step. The step under way glows, and work that goes quiet for ten minutes says so.
 - **Questions you can decide on.** Why it matters, what each choice leads to, which one the agent recommends, and a picture if it helps.
-- **Every agent, on every machine.** With [Little Herd](https://github.com/malpern/little-herd) watching from the same Mac, every Claude Code and Codex conversation it sees is here by itself, on this Mac or another. When an agent stops, its row says it's your turn, and one that can't go on without your permission or an answer turns amber. The latest activity comes first.
+- **Every agent, on every machine.** With [Little Herd](https://github.com/malpern/little-herd) watching from the same Mac, every Claude Code and Codex conversation it sees is here by itself, on this Mac or another. When an agent stops, its row says it's your turn, and a Claude Code conversation that can't go on without your permission or an answer turns amber (Codex doesn't say when it waits for one). The latest activity comes first.
 - **It stays out of the way.** It opens by itself only for a question, a problem or a finish, and disappears when there is no work.
 
 ## Install
