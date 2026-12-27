@@ -1,5 +1,5 @@
-import UnderwayCore
 import SwiftUI
+import UnderwayCore
 
 struct IslandView: View {
     let board: Board
@@ -87,6 +87,8 @@ struct IslandView: View {
 
 private struct AppMenu: View {
     var body: some View {
+        // Read each time the menu opens: it can also be turned off in System Settings.
+        Toggle("Open at Login", isOn: Binding(get: { Login.isOn }, set: { Login.set($0) }))
         Button("About Underway") { About.show() }
         Button("Quit Underway") { NSApp.terminate(nil) }
     }

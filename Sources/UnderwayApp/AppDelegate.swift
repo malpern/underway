@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         board.watch()
         herd = HerdLink(board: board)
         herd?.start()
+        // The same as the menu's switch, for setting it from a script: open -a Underway --args --open-at-login
+        if CommandLine.arguments.contains("--open-at-login") { Login.set(true) }
         if Cloud.isAvailable, let setup = PhoneLink.setup() {
             phone = PhoneLink(setup, board: board, store: store, mail: Cloud())
             phone?.start()
