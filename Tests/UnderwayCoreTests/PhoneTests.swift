@@ -106,6 +106,18 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(phone.startToken == "reinstalled")
 }
 
+@Test func aCardLostToAnUpdateOfTheAppIsStartedAgain() {
+    let busy = work("Busy", at: start)
+    var phone = paired()
+    _ = phone.next([busy], now: start)
+    // On its way: the phone can't have told of it yet.
+    phone.meet("s", isTrial: false, hasCard: false)
+    #expect(phone.next([busy], now: start + 1) == nil)
+    phone.cardToken = "c"
+    phone.meet("s", isTrial: false, hasCard: false)
+    guard case .start = phone.next([busy], now: start + 60) else { Issue.record("no card after the update"); return }
+}
+
 @Test func workThatDiedDoesNotHoldTheCard() {
     #expect(Card([work("A", at: start)], now: start + 8000) == nil)
     #expect(Card([work("A", .needsYou, at: start)], now: start + 80000) != nil)

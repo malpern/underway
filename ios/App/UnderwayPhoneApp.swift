@@ -44,6 +44,17 @@ actor Told {
         return false
     }
 
+    /// iOS drops the card when the app is updated, and tells nobody. Said here, so the Mac starts a new one.
+    func checkAfterUpdate() async {
+        // Every install gets a folder of its own.
+        let here = Bundle.main.bundleURL.path
+        guard UserDefaults.standard.string(forKey: "installed") != here else { return }
+        try? await Task.sleep(for: .seconds(2))
+        let isGone = handset.cardToken.map { token in !Activity<CardAttributes>.activities.contains { $0.pushToken?.hex == token } } ?? false
+        if isGone { guard await tell({ $0.cardToken = nil }) else { return } }
+        UserDefaults.standard.set(here, forKey: "installed")
+    }
+
     /// The Mac leaves the card's key in iCloud. Fetched here too, since a card can start the app without its window.
     private func hasKey() async -> Bool {
         if CardKey.seal != nil { return true }
@@ -57,6 +68,7 @@ actor Told {
 /// Tells the Mac where to send the card, and when the person has swiped it away.
 enum CardWatch {
     static func start() {
+        Task { await Told.shared.checkAfterUpdate() }
         Task {
             for await token in Activity<CardAttributes>.pushToStartTokenUpdates {
                 let text = token.hex

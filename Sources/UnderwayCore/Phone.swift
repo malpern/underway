@@ -114,7 +114,9 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     /// The phone says how to reach it. A new app there has no card, whatever the old one had.
     public mutating func meet(_ token: String?, isTrial trial: Bool, hasCard: Bool) {
         let isNewApp = trial != isTrial || (token != nil && token != startToken && !hasCard)
-        if isNewApp { forget() }
+        // iOS drops the card when the app is updated.
+        let lostCard = cardToken != nil && !hasCard
+        if isNewApp || lostCard { forget() }
         if token != nil || trial != isTrial { startToken = token }
         isTrial = trial
     }
