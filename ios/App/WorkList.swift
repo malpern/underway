@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var isCheckingStatus = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -26,12 +27,13 @@ struct WorkList: View {
             .background(.black)
             .navigationTitle("Underway")
             .toolbar {
-                if model.reach == .fine {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        if model.reach == .fine {
                             Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !model.isHidden } set: { model.showCard($0) })
-                        } label: { Label("Options", systemImage: "ellipsis") }
-                    }
+                        }
+                        Button("Status", systemImage: "checkmark.circle") { isCheckingStatus = true }
+                    } label: { Label("Options", systemImage: "ellipsis") }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -41,6 +43,7 @@ struct WorkList: View {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
+        .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
         // The only two touches: an answer landed, or it didn't.
         .sensoryFeedback(.success, trigger: model.landed)
         .sensoryFeedback(.error, trigger: model.failed)

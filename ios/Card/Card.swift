@@ -8,7 +8,9 @@ import WidgetKit
 struct UnderwayCard: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CardAttributes.self) { context in
-            Face(card: context.state.card, isStale: context.isStale)
+            let card = context.state.card
+            let _ = CardKey.say(opened: card != nil)
+            Face(card: card, isStale: context.isStale)
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .activityBackgroundTint(.black).activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in

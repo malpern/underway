@@ -61,6 +61,7 @@ public actor Outbox {
     private var newest: Handset?
     private var landed: Handset?
     private var sending: Task<Bool, Never>?
+    public private(set) var trouble: String?
 
     /// The phone may only just be finding its network, so each letter gets a few tries.
     public init(_ mail: any Mailbox, waits: [Double] = [0, 2, 6]) { (self.mail, self.waits) = (mail, waits) }
@@ -81,7 +82,10 @@ public actor Outbox {
             for wait in waits where !isThere {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let handset = newest, let body = try? JSONEncoder().encode(handset) else { return false }
-                if (try? await mail.leave(Letter(Letter.handset, body))) != nil { (landed, isThere) = (handset, true) }
+                do {
+                    try await mail.leave(Letter(Letter.handset, body))
+                    (landed, isThere, trouble) = (handset, true, nil)
+                } catch { trouble = error.localizedDescription }
             }
             if !isThere { return false }
         }

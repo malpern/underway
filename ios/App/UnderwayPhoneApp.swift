@@ -18,6 +18,10 @@ actor Told {
     private let outbox = Outbox(Cloud())
     private var handset = UserDefaults.standard.data(forKey: "handset").flatMap { try? JSONDecoder().decode(Handset.self, from: $0) } ?? Handset()
 
+    /// For the status screen: whether the Mac has this phone's address, and what went wrong last.
+    var report: (isTold: Bool, trouble: String?) { get async { (handset.startToken != nil && isTold, await outbox.trouble) } }
+    private var isTold = false
+
     /// Leaves it in iCloud if it is news, or if the last try failed.
     @discardableResult
     func tell(_ change: @Sendable (inout Handset) -> Void = { _ in }) async -> Bool {
@@ -32,7 +36,8 @@ actor Told {
         if let body = try? JSONEncoder().encode(handset) { UserDefaults.standard.set(body, forKey: "handset") }
         // Never ask for a card this phone couldn't open.
         guard await hasKey() else { return false }
-        return await outbox.leave(handset)
+        isTold = await outbox.leave(handset)
+        return isTold
     }
 
     /// iOS drops the card when the app is updated, and tells nobody. Said here, so the Mac starts a new one.

@@ -1,3 +1,4 @@
+import ActivityKit
 import CloudKit
 import Observation
 import SwiftUI
@@ -42,9 +43,11 @@ final class Model {
     private func look() async {
         do {
             for letter in try await cloud.news() { read(letter) }
+            lookedAt = Date()
             if reach != .fine { reach = work.isEmpty && !hasDesk ? .noMac : .fine }
         } catch {
             guard !Task.isCancelled else { return }
+            trouble = (error.localizedDescription, Date())
             reach = (error as? CKError)?.code == .notAuthenticated ? .noAccount : .offline
         }
         #if DEBUG
@@ -53,6 +56,28 @@ final class Model {
     }
 
     private var hasDesk = false
+
+    // MARK: Status
+
+    private(set) var health = Health()
+    /// When the work was last read, and the last thing that went wrong.
+    private(set) var lookedAt: Date?
+    private(set) var trouble: (text: String, time: Date)?
+
+    func check() async {
+        var new = Health()
+        new.cloud = switch reach { case .looking: .looking; case .fine, .noMac: .fine; case .noAccount: .noAccount; case .offline: .offline }
+        new.hasMac = hasDesk
+        new.isAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
+        let report = await Told.shared.report
+        new.isTold = report.isTold
+        if let text = report.trouble, text != trouble?.text { trouble = (text, Date()) }
+        let isThere = Activity<CardAttributes>.activities.contains { $0.activityState == .active || $0.activityState == .stale }
+        new.showing = isHidden ? .hidden : isThere ? .card : .none
+        new.opened = CardKey.opened
+        new.isBusy = work.contains { $0.state != .done }
+        health = new
+    }
 
     private func read(_ letter: Letter) {
         if letter.name == Letter.desk, let desk = letter.read(Desk.self) {

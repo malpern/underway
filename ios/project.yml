@@ -15,7 +15,7 @@ targets:
   UnderwayPhone:
     type: application
     platform: iOS
-    sources: [App, Shared, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
+    sources: [App, Shared, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayCore/Health.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
     dependencies: [{ target: UnderwayCard }]
     info:
       path: App/Info.generated.plist
