@@ -10,6 +10,8 @@ final class Board {
     private(set) var isOpen = false
     /// Little Herd has stopped answering, so only what agents report is here.
     private(set) var isPartial = false
+    /// Nothing to show and nothing to say.
+    var isEmpty: Bool { work.isEmpty && !isPartial }
     /// Work the island opened by itself to announce. Nil when the person opened it.
     private(set) var announced: String?
 
@@ -67,14 +69,14 @@ final class Board {
     }
 
     func reload() {
-        let old = Dictionary(uniqueKeysWithValues: work.map { ($0.id, $0) })
+        let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = Work.together(store.all(), seen, now: Date())
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
         let all = fresh.filter { $0.state != .working && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
             .filter { loaded || $0.state == .needsYou }
         work = fresh
-        if work.isEmpty { set(open: false) }
+        if isEmpty { set(open: false) }
         let reading = isOpen && (announced.map { id in work.contains { $0.id == id && $0.state == .needsYou } } ?? true)
         if let announced, !work.contains(where: { $0.id == announced }) { self.announced = nil }
         if reading {
@@ -91,6 +93,7 @@ final class Board {
         seen = herd.work
         if isPartial != herd.isLost { isPartial = herd.isLost }
         reload()
+        if isEmpty { set(open: false) }
     }
 
     private func announce(_ news: Work) {
@@ -130,7 +133,7 @@ final class Board {
     }
 
     func openByHand() {
-        guard !work.isEmpty else { return }
+        guard !isEmpty else { return }
         waiting = []
         picked = nil
         if !isOpen { Haptic.play(.alignment) }
@@ -149,7 +152,7 @@ final class Board {
 
     func toggleByKey() {
         if keyed != nil { return closeByKey() }
-        guard !work.isEmpty else { return About.show() }
+        guard !isEmpty else { return About.show() }
         settle?.cancel()
         openByHand()
         keyed = nextQuestion ?? ""

@@ -16,6 +16,7 @@ struct IslandView: View {
         .animation(motion, value: board.isOpen)
         .animation(reduceMotion ? nil : motion, value: layout.openHeight)
         .animation(motion, value: board.work)
+        .animation(motion, value: board.isPartial)
         .environment(\.colorScheme, .dark)
     }
 
@@ -39,6 +40,13 @@ struct IslandView: View {
                     Rest(lead: lead, others: board.work.filter { $0.isRunning && $0.id != lead.id }.count, height: layout.rest.height)
                         .accessibilityAction { board.openByHand() }
                         .transition(arrival)
+                } else if board.isPartial {
+                    // An empty place would look like nobody is working.
+                    Text("Can\u{2019}t see tasks").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                        .frame(height: layout.rest.height)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { board.openByHand() }
+                        .transition(arrival)
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -52,8 +60,8 @@ struct IslandView: View {
             if !board.isOpen { Button("Open (⌃⌥U)") { board.toggleByKey() } }
             AppMenu()
         }
-        .offset(y: board.work.isEmpty && !reduceMotion ? -size.height : 0)
-        .opacity(board.work.isEmpty ? 0 : 1)
+        .offset(y: board.isEmpty && !reduceMotion ? -size.height : 0)
+        .opacity(board.isEmpty ? 0 : 1)
     }
 
     /// Slides along the menu bar, and clicks into the middle.

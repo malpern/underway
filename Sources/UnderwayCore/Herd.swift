@@ -36,39 +36,52 @@ public struct HerdWatch: Sendable {
     static let turn: TimeInterval = 3600
     /// One missed answer is nothing. After this long, old news would pass for new.
     static let patience: TimeInterval = 60
+    /// A clock survives a silence this long. After a longer one it may well be another turn.
+    static let memory: TimeInterval = 600
 
     public private(set) var work: [Work] = []
-    /// It used to answer and doesn't now. Said, because an empty list would look like nobody is working.
+    /// It should answer and doesn't. Said, because an empty list would look like nobody is working.
     public private(set) var isLost = false
-    private var heard: Date?
-    /// When each running agent was first seen running.
-    private var began: [String: Date] = [:]
+    private var hasHeard = false
+    /// Since when it hasn't answered.
+    private var silent: Date?
+    /// When each running agent was first seen running, and last.
+    private var turns: [String: (began: Date, seen: Date)] = [:]
 
     public init() {}
 
     public mutating func hear(_ data: Data, now: Date) throws {
-        let herd = try Herd(data)
-        var running: [String: Date] = [:]
-        work = herd.machines.filter { $0.state == "live" }.flatMap { machine in
-            machine.sessions.compactMap { session -> Work? in
+        let live = try Herd(data).machines.filter { $0.state == "live" }
+        let old = turns
+        // What a machine out of reach was doing is remembered for a while. What a machine in reach says has ended is forgotten below.
+        turns = old.filter { now.timeIntervalSince($0.value.seen) < Self.memory }
+        var found: [String: Work] = [:]
+        for machine in live {
+            for session in machine.sessions {
                 let isRunning = session.state == "active"
-                guard isRunning || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { return nil }
-                if isRunning { running[session.id] = began[session.id] ?? (heard == nil ? session.updatedAt : now) }
+                guard isRunning || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { continue }
+                // One conversation can be in two files, or on two machines after a move. The one still going is the real one.
+                if let other = found[session.id], (other.isRunning ? 1 : 0, other.updated) >= (isRunning ? 1 : 0, session.updatedAt) { continue }
+                let began = isRunning ? turns[session.id]?.began ?? (hasHeard ? now : session.updatedAt) : session.updatedAt
                 var work = Work(id: session.id, title: session.title, agent: session.provider.capitalized, steps: [], step: 0, line: session.activity ?? "",
-                                state: .working, question: nil, started: running[session.id] ?? session.updatedAt, updated: session.updatedAt)
+                                state: .working, question: nil, started: began, updated: session.updatedAt)
                 work.session = session.id
                 work.place = machine.isWatcher ? nil : machine.shortName.prefix(1).uppercased() + machine.shortName.dropFirst()
                 work.isYourTurn = isRunning ? nil : true
-                return work
+                found[session.id] = work
             }
         }
-        (began, heard, isLost) = (running, now, false)
+        for session in live.flatMap(\.sessions) where found[session.id]?.isRunning != true { turns[session.id] = nil }
+        for work in found.values where work.isRunning { turns[work.id] = (work.started, now) }
+        work = Work.inOrder(Array(found.values))
+        (hasHeard, silent, isLost) = (true, nil, false)
     }
 
     /// No answer, or one that makes no sense.
     public mutating func miss(now: Date) {
-        guard let heard, now.timeIntervalSince(heard) >= Self.patience else { return }
-        (work, began, isLost) = ([], [:], true)
+        silent = silent ?? now
+        guard let silent, now.timeIntervalSince(silent) >= Self.patience else { return }
+        (work, isLost) = ([], true)
     }
 
     /// Little Herd isn't in use on this Mac, so there is nothing to miss.

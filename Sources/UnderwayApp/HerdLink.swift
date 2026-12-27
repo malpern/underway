@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import os
 import UnderwayCore
 
@@ -52,7 +52,7 @@ final class HerdLink {
     /// Nil when Little Herd isn't the one watching from this Mac. Its code is read each time, because it can be changed there.
     /// It takes the code only from this Mac or over Tailscale, so it is never sent anywhere else.
     private static func request() -> URLRequest? {
-        guard let settings = UserDefaults(suiteName: app), settings.bool(forKey: "watchesHerd"),
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) != nil, let settings = UserDefaults(suiteName: app), settings.bool(forKey: "watchesHerd"),
               let code = settings.string(forKey: "herdPairingCode"), !code.isEmpty else { return nil }
         let port = settings.integer(forKey: "herdServerPort")
         guard let url = URL(string: "http://127.0.0.1:\(1...65535 ~= port ? port : 7841)/herd") else { return nil }

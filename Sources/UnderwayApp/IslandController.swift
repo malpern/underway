@@ -105,7 +105,7 @@ final class IslandController {
     /// The window is resized in the same moment as the change, before the drawing moves.
     private func follow() {
         following = Task { [weak self, board, layout] in
-            for await _ in Observations({ (board.isOpen, board.work.isEmpty, layout.openHeight, layout.offset, board.keyed != nil) }) {
+            for await _ in Observations({ (board.isOpen, board.isEmpty, layout.openHeight, layout.offset, board.keyed != nil) }) {
                 guard let self else { return }
                 self.place()
             }
@@ -139,7 +139,7 @@ final class IslandController {
         }
         layout.reach = max(0, screen.frame.width / 2 - IslandLayout.openWidth / 2 - 8)
         shrink?.cancel()
-        guard !board.work.isEmpty else {
+        guard !board.isEmpty else {
             shrink = Task { [panel] in
                 try? await Task.sleep(for: .milliseconds(400))
                 if !Task.isCancelled { panel.orderOut(nil) }

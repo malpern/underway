@@ -23,8 +23,8 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
     var watch = HerdWatch()
     try watch.hear(answer(mini: [session("claude:1", "active", activity: "Running tests"), session("claude:2", "completed"), session("claude:3", "stalled")],
                           air: [session("codex:4", "active", activity: "Reading files")]), now: start)
-    #expect(watch.work.map(\.id) == ["claude:1", "codex:4"])
-    #expect(watch.work.map { $0.subtitle(at: start) } == ["Running tests", "Air · Reading files"])
+    #expect(watch.work.map(\.id) == ["codex:4", "claude:1"])
+    #expect(watch.work.map { $0.subtitle(at: start) } == ["Air · Reading files", "Running tests"])
     #expect(watch.work.map(\.isRunning) == [true, true])
     // Asleep or out of reach: what it last said is no longer known to be true.
     try watch.hear(answer(air: [session("codex:4", "active")], airState: "stale"), now: start + 5)
@@ -49,18 +49,47 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
 }
 
 @Test func silenceFromLittleHerdIsSaidNotShownAsNothingRunning() throws {
+    // It is in use, so silence matters even when it hasn't answered yet.
     var watch = HerdWatch()
     watch.miss(now: start)
-    #expect(!watch.isLost) // It never answered, so nothing is missing.
-    try watch.hear(answer(mini: [session("claude:1", "active")]), now: start)
-    watch.miss(now: start + 30)
-    #expect(!watch.isLost && watch.work.count == 1)
-    watch.miss(now: start + 60)
-    #expect(watch.isLost && watch.work.isEmpty)
-    #expect((try? watch.hear(Data("not found".utf8), now: start + 65)) == nil)
-    #expect(watch.isLost)
-    try watch.hear(answer(), now: start + 70)
     #expect(!watch.isLost)
+    watch.miss(now: start + 60)
+    #expect(watch.isLost)
+
+    try watch.hear(answer(mini: [session("claude:1", "active")]), now: start + 100)
+    #expect(!watch.isLost)
+    // Counted from the first miss, so a Mac that slept doesn't wake up to a warning.
+    watch.miss(now: start + 5000)
+    #expect(!watch.isLost && watch.work.count == 1)
+    watch.miss(now: start + 5060)
+    #expect(watch.isLost && watch.work.isEmpty)
+    #expect((try? watch.hear(Data("not found".utf8), now: start + 5065)) == nil)
+    #expect(watch.isLost)
+}
+
+@Test func aShortSilenceDoesNotRestartAClock() throws {
+    var watch = HerdWatch()
+    let busy = [session("codex:4", "active")]
+    try watch.hear(answer(air: busy), now: start)
+    try watch.hear(answer(airState: "offline"), now: start + 300)
+    #expect(watch.work.isEmpty)
+    try watch.hear(answer(air: [session("codex:4", "active", at: start + 500)]), now: start + 500)
+    #expect(watch.work.first?.started == start)
+    // After a long one nobody knows whether it is still the same turn.
+    try watch.hear(answer(air: [session("codex:4", "active", at: start + 5000)]), now: start + 5000)
+    #expect(watch.work.first?.started == start + 5000)
+}
+
+@MainActor @Test func aConversationKeptInTwoFilesIsOneRow() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let board = Board(store: Store(folder: folder), tell: { _ in })
+    var watch = HerdWatch()
+    for _ in 1...2 {
+        try watch.hear(answer(mini: [session("claude:1", "waiting", quiet: 60, at: Date()), session("claude:1", "active", at: Date())]), now: Date())
+        board.see(watch)
+    }
+    #expect(board.work.map(\.isRunning) == [true])
 }
 
 private func reported(_ state: Work.State, session: String?, updated: Date = start) -> Work {

@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opening the app by hand has to show something, even with no work running.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if board?.work.isEmpty != false { About.show() }
+        if board?.isEmpty != false { About.show() }
         return false
     }
 }
