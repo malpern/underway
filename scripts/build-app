@@ -11,8 +11,9 @@ rm -rf $app && mkdir -p $app/Contents/{MacOS,Resources,Helpers}
 cp App/Info.plist $app/Contents/Info.plist
 cp $bin/UnderwayApp $app/Contents/MacOS/Underway
 cp $bin/underway-cli $app/Contents/Helpers/underway
-xcrun actool App/AppIcon.icon --compile $app/Contents/Resources --app-icon AppIcon --platform macosx \
-  --minimum-deployment-target 27.0 --output-partial-info-plist build/icon.plist --errors --warnings >&2
+# Full paths: a helper left over from another build can still be in that build's folder.
+xcrun actool $PWD/App/AppIcon.icon --compile $PWD/$app/Contents/Resources --app-icon AppIcon --platform macosx \
+  --minimum-deployment-target 27.0 --output-partial-info-plist $PWD/build/icon.plist --errors --warnings >&2
 identities=$(security find-identity -v -p codesigning)
 kind="Developer ID Application" place=Production push=production profile=~/.config/underway/live.provisionprofile
 # UNDERWAY_TRIAL=1 meets the iPhone app that Xcode installs, which has its own iCloud and push.
