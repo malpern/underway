@@ -4,7 +4,7 @@
 
 See what your agents are doing, and when they need you.
 
-Underway puts a small island at the top of your Mac's screen, around the notch or on the menu bar. Any agent that can run a command, such as Claude Code or Codex, can show its progress there and ask you a question. An iPhone version is planned.
+Underway puts a small island at the top of your Mac's screen, around the notch or on the menu bar. Any agent that can run a command, such as Claude Code or Codex, can show its progress there and ask you a question. An iPhone app shows the same work on your Lock Screen and in the Dynamic Island. It is being tested and isn't in the App Store yet.
 
 <img src="docs/steps.png" width="444" alt="A piece of work called New checkout, on step 2 of 4, Test"> <img src="docs/ask.png" width="444" alt="A question with two choices, each saying what happens, one of them recommended">
 
