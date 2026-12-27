@@ -73,7 +73,9 @@ final class Board {
         let fresh = Work.together(store.all(), seen, now: Date())
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
-        let all = fresh.filter { $0.state != .working && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
+        // An agent stopped at a permission prompt shows in amber but stays quiet: many are answered on the spot.
+        let quiet = Set(seen.filter { $0.state == .needsYou }.map(\.id))
+        let all = fresh.filter { $0.state != .working && ($0.question != nil || !quiet.contains($0.session ?? "")) && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
             .filter { loaded || $0.state == .needsYou }
         work = fresh
         if isEmpty { set(open: false) }

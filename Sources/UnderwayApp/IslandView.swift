@@ -174,7 +174,7 @@ private struct Row: View {
         VStack(alignment: .leading, spacing: 0) {
             if isAsking, let question = work.question {
                 Ask(title: work.title, question: question, showsKeys: keyed == question.id, answer: answer)
-            } else if work.state == .needsYou {
+            } else if work.state == .needsYou, work.question != nil {
                 Button(action: pick) { line }.buttonStyle(.plain).accessibilityHint("Shows the choices")
             } else {
                 line

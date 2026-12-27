@@ -92,6 +92,23 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
     #expect(board.work.map(\.isRunning) == [true])
 }
 
+@Test func anAgentStoppedOnAQuestionNeedsYou() throws {
+    var stopped = session("claude:1", "waiting", quiet: 7200)
+    stopped["needs"] = "Asks permission: Pushing the branch"
+    var busy = session("codex:4", "active")
+    busy["askedAt"] = (start - 900).ISO8601Format()
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [stopped], air: [busy]), now: start)
+    // However long ago: it can't go on without them.
+    #expect(watch.work.map(\.state) == [.needsYou, .working] && watch.work[0].subtitle(at: start) == "Asks permission: Pushing the branch")
+    #expect(watch.work[1].started == start - 900)
+
+    let both = Work.together([reported(.working, session: "claude:1")], watch.work, now: start)
+    #expect(both.map(\.title) == ["Outcome", "Task codex:4"] && both[0].state == .needsYou && both[0].line == "Asks permission: Pushing the branch")
+    let card = try #require(Card(both, now: start))
+    #expect(card.state == .needsYou && card.options.isEmpty && !card.isAllDone)
+}
+
 private func reported(_ state: Work.State, session: String?, updated: Date = start) -> Work {
     var work = Work(id: "outcome", title: "Outcome", agent: nil, steps: ["Build", "Ship"], step: 1, line: "Shipping", state: state, question: nil, started: start, updated: updated)
     work.session = session
@@ -163,7 +180,9 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     let board = Board(store: Store(folder: folder), tell: { Issue.record("disturbed for \($0.title)") })
     var watch = HerdWatch()
     for (index, state) in ["active", "waiting", "active", "completed"].enumerated() {
-        try watch.hear(answer(mini: [session("claude:1", state, at: Date())]), now: Date())
+        var seen = session("claude:1", state, at: Date())
+        if index == 1 { seen["needs"] = "Has a question for you" }
+        try watch.hear(answer(mini: [seen]), now: Date())
         board.see(watch)
         #expect(!board.isOpen && board.work.count == (index == 3 ? 0 : 1))
     }

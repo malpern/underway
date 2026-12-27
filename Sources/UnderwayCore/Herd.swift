@@ -20,6 +20,10 @@ struct Herd: Decodable, Sendable {
         var title: String
         var updatedAt: Date
         var activity: String?
+        /// Set when it can't go on until the person answers: what it wants.
+        var needs: String?
+        /// When the person last asked it for something.
+        var askedAt: Date?
     }
     var machines: [Machine]
 
@@ -59,15 +63,16 @@ public struct HerdWatch: Sendable {
         for machine in live {
             for session in machine.sessions {
                 let isRunning = session.state == "active"
-                guard isRunning || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { continue }
+                let needs = session.state == "waiting" ? session.needs : nil
+                guard isRunning || needs != nil || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { continue }
                 // One conversation can be in two files, or on two machines after a move. The one still going is the real one.
-                if let other = found[session.id], (other.isRunning ? 1 : 0, other.updated) >= (isRunning ? 1 : 0, session.updatedAt) { continue }
-                let began = isRunning ? turns[session.id]?.began ?? (hasHeard ? now : session.updatedAt) : session.updatedAt
-                var work = Work(id: session.id, title: session.title, agent: session.provider.capitalized, steps: [], step: 0, line: session.activity ?? "",
-                                state: .working, question: nil, started: began, updated: session.updatedAt)
+                if let other = found[session.id], (other.isYourTurn == true ? 0 : 1, other.updated) >= (isRunning || needs != nil ? 1 : 0, session.updatedAt) { continue }
+                let began = needs != nil ? session.updatedAt : isRunning ? session.askedAt ?? turns[session.id]?.began ?? (hasHeard ? now : session.updatedAt) : session.updatedAt
+                var work = Work(id: session.id, title: session.title, agent: session.provider.capitalized, steps: [], step: 0, line: needs ?? session.activity ?? "",
+                                state: needs == nil ? .working : .needsYou, question: nil, started: began, updated: session.updatedAt)
                 work.session = session.id
                 work.place = machine.isWatcher ? nil : machine.shortName.prefix(1).uppercased() + machine.shortName.dropFirst()
-                work.isYourTurn = isRunning ? nil : true
+                work.isYourTurn = isRunning || needs != nil ? nil : true
                 found[session.id] = work
             }
         }
@@ -97,10 +102,12 @@ public extension Work {
         let own = reported.map { work -> Work in
             guard let id = work.session, let agent = known[id] else { return work }
             // Finished work says it all, unless its agent has moved on to something else.
-            if work.state != .done || !agent.isRunning { covered.insert(id) }
+            if work.state != .done || agent.isYourTurn == true { covered.insert(id) }
             guard work.state == .working else { return work }
             var work = work
             work.place = agent.place
+            // Its own steps stay, under what it is stopped on.
+            if agent.state == .needsYou { (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started) }
             work.isYourTurn = agent.isYourTurn
             if work.isSilent(at: now), agent.updated > work.updated { (work.line, work.updated) = (agent.line, agent.updated) }
             return work

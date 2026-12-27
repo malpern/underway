@@ -69,7 +69,7 @@ final class PhoneLink {
             // News held back for pace, a card due to leave, and anything iCloud forgot to mention.
             while let self {
                 self.send()
-                let isAsking = self.board.work.contains { $0.state == .needsYou }
+                let isAsking = self.board.work.contains { $0.state == .needsYou && $0.question != nil }
                 // Looking leaves the work as well. Otherwise leave whatever changed while the last was on its way.
                 let now = Date()
                 if now.timeIntervalSince(self.lookedAt) > self.phone.patience(isAsking: isAsking, now: now) { await self.look() } else { await self.share() }
