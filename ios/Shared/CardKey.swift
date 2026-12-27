@@ -1,20 +1,20 @@
 import Foundation
-import Security
 
-/// Opens the card. Kept in the Keychain, where the card can read it as well as the app.
+/// Opens the card. Kept in a folder the app and the card share: on a real phone the card can't reach the Keychain
+/// (errSecNotAvailable), though in the simulator it can.
 enum CardKey {
-    private static var place: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: "com.malpern.UnderwayPhone.card", kSecAttrAccount: "card", kSecUseDataProtectionKeychain: true] }
-
-    static var seal: Seal? {
-        var found: CFTypeRef?
-        guard SecItemCopyMatching(place.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
-        return Seal(text: String(decoding: data, as: UTF8.self))
+    private static var file: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.malpern.UnderwayPhone")?.appending(path: "card-key")
     }
 
+    static var seal: Seal? { file.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.flatMap(Seal.init(text:)) }
+
     static func keep(_ key: String) {
-        guard Seal(text: key) != nil, key != seal?.text else { return }
-        SecItemDelete(place as CFDictionary)
+        guard Seal(text: key) != nil, key != seal?.text, var file else { return }
         // Readable while locked, so the card can be drawn, and never copied to another device.
-        SecItemAdd(place.merging([kSecValueData: Data(key.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
+        try? Data(key.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
     }
 }

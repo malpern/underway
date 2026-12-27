@@ -35,7 +35,7 @@ targets:
         aps-environment: development
         com.apple.developer.icloud-services: [CloudKit]
         com.apple.developer.icloud-container-identifiers: [iCloud.com.malpern.Underway]
-        keychain-access-groups: [$(AppIdentifierPrefix)com.malpern.UnderwayPhone.shared]
+        com.apple.security.application-groups: [group.com.malpern.UnderwayPhone]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.UnderwayPhone
@@ -54,7 +54,7 @@ targets:
     entitlements:
       path: Card/Card.generated.entitlements
       properties:
-        keychain-access-groups: [$(AppIdentifierPrefix)com.malpern.UnderwayPhone.shared]
+        com.apple.security.application-groups: [group.com.malpern.UnderwayPhone]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.UnderwayPhone.Card
