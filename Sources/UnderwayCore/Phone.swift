@@ -108,12 +108,17 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     private var sent: Card?
     private var sentAt: Date?
     private var restingSince: Date?
+    /// The work on the card, and since when.
+    private var lead: String?
+    private var leadSince: Date?
     private var isEnding = false
 
     /// Ordinary news waits this long, so a chatty agent doesn't use up what Apple allows.
     static let pace: TimeInterval = 15
     /// What an agent happens to be doing changes all the time, and matters less than what it chose to report.
     static let idlePace: TimeInterval = 60
+    /// Work keeps the card at least this long. With several agents busy, the first of the list changes all the time.
+    static let hold: TimeInterval = 120
     /// How long a finished card stays, and an empty one, in case more work follows.
     static let afterDone: TimeInterval = 900, afterEmpty: TimeInterval = 120
     /// Apple ends a card after eight hours, so it is replaced a little before.
@@ -137,6 +142,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         if let channel { spent = (spent ?? []) + [channel] }
         channel = nil
         (cardToken, started, sent, sentAt, restingSince, isEnding) = (nil, nil, nil, nil, nil, false)
+        (lead, leadSince) = (nil, nil)
     }
 
     /// The phone says how to reach it. A new app there has no card, whatever the old one had.
@@ -156,15 +162,30 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         if card == cardToken || card == channel?.id, !isEnding { hide(true, now: now) }
     }
 
+    /// The work on the card first, unless its time is up or something the person should know at once goes before it.
+    private func held(_ work: [Work], now: Date) -> [Work] {
+        guard let leadSince, now.timeIntervalSince(leadSince) < Self.hold, work.first?.state == .working,
+              let place = work.firstIndex(where: { $0.id == lead }) else { return work }
+        var work = work
+        work.insert(work.remove(at: place), at: 0)
+        return work
+    }
+
+    private mutating func show(_ card: Card, now: Date) {
+        if card.id != lead { (lead, leadSince) = (card.id, now) }
+        (sent, sentAt) = (card, now)
+    }
+
     /// What to send now. Call it when the work changes and every so often.
     public mutating func next(_ work: [Work], now: Date) -> Push? {
         guard startToken != nil, !isHidden(at: now) else { return nil }
-        let card = Card(work, now: now)
+        let card = Card(held(work, now: now), now: now)
         let isResting = card?.isAllDone ?? true
         restingSince = isResting ? restingSince ?? now : nil
         guard let started else {
             guard let card, !isResting else { return nil }
-            (self.started, sent, sentAt) = (now, card, now)
+            self.started = now
+            show(card, now: now)
             return .start(card)
         }
         guard cardToken != nil || channel != nil else {
@@ -181,7 +202,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         guard let card, card != sent else { return nil }
         let soon = card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
         guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
-        (sent, sentAt) = (card, now)
+        show(card, now: now)
         return .update(card, soon: soon)
     }
 

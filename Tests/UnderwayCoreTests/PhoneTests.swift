@@ -159,6 +159,23 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     guard case .start = phone.next([busy], now: start + 601) else { Issue.record("still waiting for a card that is gone"); return }
 }
 
+/// With several agents busy, the card went from one to the next every few seconds.
+@Test func workKeepsTheCardForAWhileUnlessSomethingShouldBeKnownAtOnce() {
+    func lead(_ push: PhoneCard.Push?) -> String? { if case .update(let card, _) = push { card.title } else { nil } }
+    let first = work("First", at: start), second = work("Second", at: start)
+    var waiting = second, finished = second
+    waiting.isYourTurn = true
+    finished.state = .done
+    var phone = paired()
+    _ = phone.next([first, second], now: start)
+    phone.cardToken = "c"
+    #expect(lead(phone.next([waiting, first], now: start + 20)) != "Second")
+    #expect(lead(phone.next([second, first], now: start + 90)) != "Second")
+    var other = phone
+    #expect(lead(other.next([finished, first], now: start + 90)) == "Second")
+    #expect(lead(phone.next([second, first], now: start + 121)) == "Second")
+}
+
 @Test func whatWasSavedBeforeChannelsIsStillRead() throws {
     let old = Data(#"{"startToken":"s","cardToken":"c","isTrial":false,"isEnding":false}"#.utf8)
     #expect(try JSONDecoder().decode(PhoneCard.self, from: old).cardToken == "c")
