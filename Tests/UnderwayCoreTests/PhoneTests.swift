@@ -176,6 +176,20 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(lead(phone.next([second, first], now: start + 121)) == "Second")
 }
 
+/// A chatty agent used up what Apple allows a channel, and then a question would have waited.
+@Test func ordinaryNewsLeavesRoomForAQuestion() {
+    var phone = paired(), sent = 0
+    _ = phone.next([work("A", at: start)], now: start)
+    phone.channel = .init(id: "c", isTrial: false)
+    for second in stride(from: 20.0, through: 3600, by: 20) {
+        var busy = work("A", at: start + second)
+        busy.line = "Step \(second)"
+        if phone.next([busy], now: start + second) != nil { sent += 1 }
+    }
+    #expect((20...30).contains(sent))
+    guard case .update(_, soon: true) = phone.next([work("A", .needsYou, at: start)], now: start + 3601) else { Issue.record("a question waited"); return }
+}
+
 @Test func whatWasSavedBeforeChannelsIsStillRead() throws {
     let old = Data(#"{"startToken":"s","cardToken":"c","isTrial":false,"isEnding":false}"#.utf8)
     #expect(try JSONDecoder().decode(PhoneCard.self, from: old).cardToken == "c")

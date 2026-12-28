@@ -111,6 +111,9 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     /// The work on the card, and since when.
     private var lead: String?
     private var leadSince: Date?
+    /// What was left of Apple's allowance for this channel, and when.
+    private var left: Double?
+    private var leftAt: Date?
     private var isEnding = false
 
     /// Ordinary news waits this long, so a chatty agent doesn't use up what Apple allows.
@@ -119,6 +122,9 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     static let idlePace: TimeInterval = 60
     /// Work keeps the card at least this long. With several agents busy, the first of the list changes all the time.
     static let hold: TimeInterval = 120
+    /// Measured in December 2026: a channel takes ten changes at once, then roughly one every minute or two, and refuses the
+    /// rest. Ordinary news leaves some, so a question never has to wait.
+    static let allowance = 10.0, refill: TimeInterval = 150, reserve = 5.0
     /// How long a finished card stays, and an empty one, in case more work follows.
     static let afterDone: TimeInterval = 900, afterEmpty: TimeInterval = 120
     /// Apple ends a card after eight hours, so it is replaced a little before.
@@ -142,7 +148,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         if let channel { spent = (spent ?? []) + [channel] }
         channel = nil
         (cardToken, started, sent, sentAt, restingSince, isEnding) = (nil, nil, nil, nil, nil, false)
-        (lead, leadSince) = (nil, nil)
+        (lead, leadSince, left, leftAt) = (nil, nil, nil, nil)
     }
 
     /// The phone says how to reach it. A new app there has no card, whatever the old one had.
@@ -169,6 +175,11 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         var work = work
         work.insert(work.remove(at: place), at: 0)
         return work
+    }
+
+    private func left(at now: Date) -> Double {
+        guard let left, let leftAt else { return Self.allowance }
+        return min(Self.allowance, left + now.timeIntervalSince(leftAt) / Self.refill)
     }
 
     private mutating func show(_ card: Card, now: Date) {
@@ -202,12 +213,17 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         guard let card, card != sent else { return nil }
         let soon = card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
         guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
+        guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
+        (left, leftAt) = (max(0, left(at: now) - 1), now)
         show(card, now: now)
         return .update(card, soon: soon)
     }
 
     /// Apple didn't take it, so it counts as not sent.
     public mutating func failed(_ push: Push) {
-        if case .start = push { forget() } else { (sent, sentAt) = (nil, sentAt) }
+        if case .start = push { return forget() }
+        sent = nil
+        // Most likely more than Apple allows.
+        if channel != nil { left = 0 }
     }
 }
