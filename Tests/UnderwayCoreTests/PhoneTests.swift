@@ -128,6 +128,31 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     guard case .start = phone.next([busy], now: start + 60) else { Issue.record("no card after the update"); return }
 }
 
+/// What iOS really does: a card arrives, and the app isn't woken to say where it is.
+@Test func aCardOnAChannelIsKeptUpToDateThoughThePhoneSaysNothing() throws {
+    let channel = PhoneCard.Channel(id: "line", isTrial: false), busy = work("Busy", at: start)
+    func started() -> PhoneCard { var phone = paired(); _ = phone.next([busy], now: start); phone.channel = channel; return phone }
+    var phone = started()
+    guard case .update = phone.next([work("Busy", line: "news", at: start)], now: start + 60) else { Issue.record("the card stood still"); return }
+    // An older word from the phone, from before this card, doesn't bring a second one.
+    phone.meet("s", isTrial: false, hasCard: false)
+    #expect(phone.next([busy], now: start + 120) != .start(try #require(Card([busy], now: start + 120))))
+    // Dropped by an update of the app, it is started again, and its line is closed.
+    phone.cardToken = "line"
+    phone.meet("s", isTrial: false, hasCard: false)
+    #expect(phone.channel == nil && phone.spent == [channel])
+    guard case .start = phone.next([busy], now: start + 180) else { Issue.record("no card after the update"); return }
+    // Swiped away before the phone ever told of it.
+    phone = started()
+    phone.vanished("line", now: start)
+    #expect(phone.isHidden(at: start + 1))
+}
+
+@Test func whatWasSavedBeforeChannelsIsStillRead() throws {
+    let old = Data(#"{"startToken":"s","cardToken":"c","isTrial":false,"isEnding":false}"#.utf8)
+    #expect(try JSONDecoder().decode(PhoneCard.self, from: old).cardToken == "c")
+}
+
 @Test func workThatDiedDoesNotHoldTheCard() {
     #expect(Card([work("A", at: start)], now: start + 8000) == nil)
     #expect(Card([work("A", .needsYou, at: start)], now: start + 80000) != nil)

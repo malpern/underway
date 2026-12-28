@@ -86,8 +86,22 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         public var name: String { switch self { case .start: "started"; case .update: "changed"; case .end: "ended" } }
     }
 
+    /// A line at Apple that a card listens on from the start, so changes reach it without the phone first saying where to
+    /// send them. iOS doesn't always wake the app to say it, and such a card stood still for hours.
+    public struct Channel: Codable, Equatable, Sendable {
+        public var id: String
+        /// Made at Apple's test service, which knows nothing of the live one's.
+        public var isTrial: Bool
+        public init(id: String, isTrial: Bool) { (self.id, self.isTrial) = (id, isTrial) }
+    }
+
     public var startToken: String?
+    /// The card as the phone last told of it: its own address, or its channel.
     public var cardToken: String?
+    /// Nil when Apple wouldn't make one. Then the card waits for the phone to say where it is.
+    public var channel: Channel?
+    /// Lines no card listens on any more, to be closed.
+    public var spent: [Channel]?
     public var isTrial = false
     public private(set) var hiddenUntil: Date?
     public private(set) var started: Date?
@@ -119,7 +133,11 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     }
 
     /// The card is no longer on the phone.
-    public mutating func forget() { (cardToken, started, sent, sentAt, restingSince, isEnding) = (nil, nil, nil, nil, nil, false) }
+    public mutating func forget() {
+        if let channel { spent = (spent ?? []) + [channel] }
+        channel = nil
+        (cardToken, started, sent, sentAt, restingSince, isEnding) = (nil, nil, nil, nil, nil, false)
+    }
 
     /// The phone says how to reach it. A new app there has no card, whatever the old one had.
     public mutating func meet(_ token: String?, isTrial trial: Bool, hasCard: Bool) {
@@ -133,7 +151,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
 
     /// Swiped away, it stays away until tomorrow. Ended by this Mac, it just ended.
     public mutating func vanished(_ card: String, now: Date) {
-        if card == cardToken, !isEnding { hide(true, now: now) }
+        if card == cardToken || card == channel?.id, !isEnding { hide(true, now: now) }
     }
 
     /// What to send now. Call it when the work changes and every so often.
@@ -147,7 +165,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
             (self.started, sent, sentAt) = (now, card, now)
             return .start(card)
         }
-        guard cardToken != nil else {
+        guard cardToken != nil || channel != nil else {
             // The phone hasn't said where to send changes. Apple has ended that card by now.
             if now.timeIntervalSince(started) > Self.life { forget() }
             return nil

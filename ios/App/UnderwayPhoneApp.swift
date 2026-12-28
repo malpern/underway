@@ -44,11 +44,20 @@ actor Told {
     func checkAfterUpdate() async {
         // Every install gets a folder of its own.
         let here = Bundle.main.bundleURL.path
-        guard UserDefaults.standard.string(forKey: "installed") != here else { return }
+        guard UserDefaults.standard.string(forKey: "installed") != here else { return await checkSwipedAway() }
         try? await Task.sleep(for: .seconds(2))
-        let isGone = handset.cardToken.map { token in !Activity<CardAttributes>.activities.contains { $0.pushToken?.hex == token } } ?? false
+        let isGone = handset.cardToken.map { token in !Activity<CardAttributes>.activities.contains { $0.name == token } } ?? false
         if isGone { guard await tell({ $0.cardToken = nil }) else { return } }
         UserDefaults.standard.set(here, forKey: "installed")
+    }
+
+    /// Nobody tells the Mac when a card on a channel is swiped away while the app is asleep, so the app says it when it wakes.
+    /// The Mac knows which cards it ended itself.
+    private func checkSwipedAway() async {
+        guard let name = handset.cardToken, name != handset.vanished else { return }
+        try? await Task.sleep(for: .seconds(2))
+        guard handset.cardToken == name, !Activity<CardAttributes>.activities.contains(where: { $0.attributes.channel == nil || $0.name == name }) else { return }
+        await tell { $0.vanished = name }
     }
 
     /// The Mac leaves the card's key in iCloud. Fetched here too, since a card can start the app without its window.
@@ -92,6 +101,7 @@ enum CardWatch {
 
     private static func tokens(of id: String) async {
         guard let card = Activity<CardAttributes>.activities.first(where: { $0.id == id }) else { return }
+        if let channel = card.attributes.channel { return _ = await Told.shared.tell { $0.cardToken = channel } }
         for await token in card.pushTokenUpdates {
             let text = token.hex
             await Told.shared.tell { $0.cardToken = text }
@@ -101,7 +111,7 @@ enum CardWatch {
     private static func end(of id: String) async {
         guard let card = Activity<CardAttributes>.activities.first(where: { $0.id == id }) else { return }
         for await state in card.activityStateUpdates where state == .dismissed {
-            if !replaced.withLock({ $0.contains(id) }), let text = card.pushToken?.hex { await Told.shared.tell { $0.vanished = text } }
+            if !replaced.withLock({ $0.contains(id) }), let text = card.name { await Told.shared.tell { $0.vanished = text } }
             return
         }
     }
@@ -118,4 +128,8 @@ enum CardWatch {
     #endif
 }
 
+private extension Activity<CardAttributes> {
+    /// How the phone and the Mac both know it.
+    var name: String? { attributes.channel ?? pushToken?.hex }
+}
 private extension Data { var hex: String { map { String(format: "%02x", $0) }.joined() } }

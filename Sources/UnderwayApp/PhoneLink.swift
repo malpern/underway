@@ -113,7 +113,7 @@ final class PhoneLink {
             phone.meet(handset.startToken == refused ? nil : handset.startToken, isTrial: handset.isTrial, hasCard: handset.cardToken != nil)
             if let card = handset.vanished { phone.vanished(card, now: now) }
             // An old card's token must not be taken for the new one's.
-            if let card = handset.cardToken, card != handset.vanished, card != endedCard { phone.cardToken = card }
+            if let card = handset.cardToken, card != handset.vanished, card != endedCard, phone.channel == nil || card == phone.channel?.id { phone.cardToken = card }
             if let time = handset.chosen, time != chosen { chosen = time; phone.hide(handset.isHidden, now: now) }
             save()
         } else if letter.name.hasPrefix("answer-"), let answer = letter.read(Answer.self) {
@@ -165,14 +165,18 @@ final class PhoneLink {
         isSending = true
         save()
         Task {
-            let status = await post(push, now)
+            let (status, channel) = await post(push, now)
             phoneLog.notice("Card \(push.name, privacy: .public): \(status, privacy: .public)")
             isSending = false
+            if status != 200, let channel { phone.spent = (phone.spent ?? []) + [channel] }
             switch (push, status) {
-            case (.end, 200), (.end, 410): endedCard = phone.cardToken; phone.forget()
+            case (.end, 200), (.end, 410): endedCard = phone.channel?.id ?? phone.cardToken; phone.forget()
+            case (.start, 200):
+                phone.channel = channel
+                await closeSpent(now)
             case (_, 200): break
             // The card is gone: swiped away. It stays away for the day.
-            case (.update, 410): phone.hide(true, now: now)
+            case (.update, 410) where phone.channel == nil: phone.hide(true, now: now)
             case (.start, 410): (refused, phone.startToken) = (phone.startToken, nil); phone.forget()
             default:
                 phoneLog.error("The card was not sent: \(status, privacy: .public)")
@@ -186,31 +190,31 @@ final class PhoneLink {
     }
 
     private struct Box: Encodable { var box: Data }
-    private struct Empty: Encodable {}
+    private struct Attributes: Encodable { var channel: String? }
     private struct Payload: Encodable {
         struct Alert: Encodable { var title = "", body = "" }
         struct Aps: Encodable {
             var timestamp: Int
             var event: String
             var content: Box?
-            var type: String?, attributes: Empty?, alert: Alert?, token: Int?
+            var type: String?, attributes: Attributes?, alert: Alert?, token: Int?, channel: String?
             var stale: Int?, dismissal: Int?
             enum CodingKeys: String, CodingKey {
                 case timestamp, event, attributes, alert
-                case content = "content-state", type = "attributes-type", token = "input-push-token", stale = "stale-date", dismissal = "dismissal-date"
+                case content = "content-state", type = "attributes-type", token = "input-push-token", channel = "input-push-channel", stale = "stale-date", dismissal = "dismissal-date"
             }
         }
         var aps: Aps
     }
 
-    private func post(_ push: PhoneCard.Push, _ now: Date) async -> Int {
+    private func post(_ push: PhoneCard.Push, _ now: Date) async -> (status: Int, channel: PhoneCard.Channel?) {
         let time = Int(now.timeIntervalSince1970)
         var aps: Payload.Aps, token = phone.cardToken, priority = "10"
         do {
             switch push {
             case .start(let card):
                 // The empty alert is what lets it start at all, and what keeps it quiet.
-                aps = .init(timestamp: time, event: "start", content: .init(box: try seal.close(card)), type: "CardAttributes", attributes: .init(), alert: .init(), token: 1)
+                aps = .init(timestamp: time, event: "start", content: .init(box: try seal.close(card)), type: "CardAttributes", attributes: .init(), alert: .init())
                 token = phone.startToken
             case .update(let card, let soon):
                 aps = .init(timestamp: time, event: "update", content: .init(box: try seal.close(card)))
@@ -219,34 +223,70 @@ final class PhoneLink {
             }
             // This Mac asleep or off: after an hour the card stops claiming to be current.
             if aps.event != "end" { aps.stale = time + 3600 }
-            guard let token else { return 0 }
-            let body = try JSONEncoder().encode(Payload(aps: aps))
+            if let channel = phone.channel, push.name != "started" {
+                let headers = ["apns-channel-id": channel.id, "apns-push-type": "liveactivity", "apns-priority": priority, "apns-expiration": "\(time + 3600)"]
+                let url = "https://api-broadcast.\(channel.isTrial ? "sandbox." : "")push.apple.com/4/broadcasts/apps/\(setup.topic)"
+                return (try await ask(url, headers, JSONEncoder().encode(Payload(aps: aps)), trial: channel.isTrial, now).status, nil)
+            }
+            guard let token else { return (0, nil) }
             // Apple runs a live and a test service, and an address works on one. After a change of builds the phone can still
             // hold the other kind, so being unknown to one isn't the last word.
             var status = 0
             for trial in [phone.isTrial, !phone.isTrial] where trial == phone.isTrial || (trial ? setup.trialKey : setup.key) != nil {
-                status = try await post(body, to: token, trial: trial, priority: priority, now)
-                if status != Self.unknown { return status }
+                var channel: PhoneCard.Channel?
+                if case .start = push {
+                    channel = await openChannel(trial: trial, now)
+                    (aps.channel, aps.token, aps.attributes) = (channel?.id, channel == nil ? 1 : nil, .init(channel: channel?.id))
+                }
+                status = try await post(JSONEncoder().encode(Payload(aps: aps)), to: token, trial: trial, priority: priority, now)
+                if status != Self.unknown { return (status, channel) }
+                if let channel { phone.spent = (phone.spent ?? []) + [channel] }
             }
             // It won't start working. Wait for the phone to give a new one.
-            if case .start = push { return 410 }
-            return 400
-        } catch { return 0 }
+            if case .start = push { return (410, nil) }
+            return (400, nil)
+        } catch { return (0, nil) }
     }
 
     private static let unknown = -1
 
     private func post(_ body: Data, to token: String, trial: Bool, priority: String, _ now: Date) async throws -> Int {
-        guard let url = URL(string: "https://api.\(trial ? "sandbox." : "")push.apple.com/3/device/\(token)") else { return 0 }
+        let (status, reply, _) = try await ask("https://api.\(trial ? "sandbox." : "")push.apple.com/3/device/\(token)",
+            ["apns-push-type": "liveactivity", "apns-topic": "\(setup.topic).push-type.liveactivity", "apns-priority": priority], body, trial: trial, now)
+        return status == 400 && reply.contains("BadDeviceToken") ? Self.unknown : status
+    }
+
+    private func ask(_ address: String, _ headers: [String: String], _ body: Data?, method: String = "POST", trial: Bool, _ now: Date) async throws -> (status: Int, reply: String, answer: HTTPURLResponse?) {
+        guard let url = URL(string: address) else { return (0, "", nil) }
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.httpBody = body
-        for (name, value) in ["authorization": "bearer \(try passport(trial, now))", "apns-push-type": "liveactivity",
-                              "apns-topic": "\(setup.topic).push-type.liveactivity", "apns-priority": priority] { request.setValue(value, forHTTPHeaderField: name) }
-        let (reply, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status != 200 { phoneLog.error("Apple's \(trial ? "test" : "live", privacy: .public) service says: \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)") }
-        return status == 400 && String(decoding: reply, as: UTF8.self).contains("BadDeviceToken") ? Self.unknown : status
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue("bearer \(try passport(trial, now))", forHTTPHeaderField: "authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let answer = response as? HTTPURLResponse, status = answer?.statusCode ?? 0, reply = String(decoding: data.prefix(200), as: UTF8.self)
+        if !(200..<300).contains(status) { phoneLog.error("Apple's \(trial ? "test" : "live", privacy: .public) service says: \(status) \(reply, privacy: .public)") }
+        return (status, reply, answer)
+    }
+
+    // MARK: Channels
+
+    private func channels(trial: Bool) -> String {
+        "https://api-manage-broadcast.\(trial ? "sandbox.push.apple.com:2195" : "push.apple.com:2196")/1/apps/\(setup.topic)/channels"
+    }
+
+    /// A line for one card. It keeps the latest change for a phone that is offline.
+    private func openChannel(trial: Bool, _ now: Date) async -> PhoneCard.Channel? {
+        let made = try? await ask(channels(trial: trial), ["content-type": "application/json"], Data(#"{"message-storage-policy":1,"push-type":"LiveActivity"}"#.utf8), trial: trial, now)
+        return made?.answer?.value(forHTTPHeaderField: "apns-channel-id").map { .init(id: $0, isTrial: trial) }
+    }
+
+    /// Only once the next card is up: until then the last word on an old line may still be on its way to the phone.
+    private func closeSpent(_ now: Date) async {
+        for old in phone.spent ?? [] {
+            guard let status = try? await ask(channels(trial: old.isTrial), ["apns-channel-id": old.id], nil, method: "DELETE", trial: old.isTrial, now).status, status < 500, status != 429 else { continue }
+            phone.spent?.removeAll { $0 == old }
+        }
     }
 
     /// What shows Apple who is sending. Good for an hour, and Apple minds a new one too often.
