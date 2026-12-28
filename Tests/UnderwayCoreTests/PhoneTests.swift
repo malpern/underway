@@ -198,6 +198,22 @@ private actor FakeMail: Mailbox {
     #expect(await mail.left[Letter.desk]?.read(Desk.self)?.isHidden == true)
 }
 
+/// It took the old card's address for the new one's, and Apple's word that the old one was gone for the person's.
+@MainActor @Test func aRestartedMacStillKnowsWhichCardItTookDown() async throws {
+    struct Saved: Codable { var seal: String; var phone: PhoneCard; var ended: String? }
+    let home = FileManager.default.temporaryDirectory.appending(path: "underway-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home.appending(path: "work", directoryHint: .isDirectory)), mail = FakeMail(), file = home.appending(path: "phone.json")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    var phone = paired(); _ = phone.next([work("A", at: start)], now: start)
+    try JSONEncoder().encode(Saved(seal: Seal().text, phone: phone, ended: "old")).write(to: file)
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: Board(store: store, tell: { _ in }), store: store, mail: mail)
+    var handset = Handset(); (handset.startToken, handset.cardToken) = ("s", "old")
+    try await mail.drop(Letter.handset, handset)
+    await link.look()
+    #expect(try JSONDecoder().decode(Saved.self, from: Data(contentsOf: file)).phone.cardToken == nil)
+}
+
 /// Slow with the first letter, so a second sent beside it would overtake it.
 private actor SlowMail: Mailbox {
     var last: Handset?, fails = 0, count = 0

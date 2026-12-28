@@ -22,7 +22,7 @@ final class PhoneLink {
         var trialKey: Key?
     }
     private struct Saved: Codable { var seal: String; var phone: PhoneCard; var chosen: Date?
-        var refused: String? }
+        var refused: String?, ended: String? }
 
     private let setup: Setup
     private let board: Board
@@ -33,6 +33,7 @@ final class PhoneLink {
     private var phone = PhoneCard()
     /// The person's last word on having the card, so it is acted on once.
     private var chosen: Date?
+    /// The last card this Mac took down. The phone may go on naming it, also after this Mac restarts.
     private var endedCard: String?
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
@@ -52,7 +53,7 @@ final class PhoneLink {
         file = store.folder.deletingLastPathComponent().appending(path: "phone.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
         seal = saved.flatMap { Seal(text: $0.seal) } ?? Seal()
-        if let saved { (phone, chosen, refused) = (saved.phone, saved.chosen, saved.refused) }
+        if let saved { (phone, chosen, refused, endedCard) = (saved.phone, saved.chosen, saved.refused, saved.ended) }
         save()
     }
 
@@ -81,7 +82,7 @@ final class PhoneLink {
     // MARK: iCloud
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen, refused: refused)) else { return }
+        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen, refused: refused, ended: endedCard)) else { return }
         // Private from the first byte: it holds the key.
         let fresh = file.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: fresh)
