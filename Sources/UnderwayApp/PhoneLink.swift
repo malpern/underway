@@ -167,7 +167,7 @@ final class PhoneLink {
         save()
         Task {
             let (status, channel) = await post(push, now)
-            phoneLog.notice("Card \(push.name, privacy: .public): \(status, privacy: .public)")
+            phoneLog.notice("Card \(push.name, privacy: .public): \(status, privacy: .public)\((channel ?? self.phone.channel) == nil ? "" : ", on a channel", privacy: .public)")
             isSending = false
             if status != 200, let channel { phone.spent = (phone.spent ?? []) + [channel] }
             switch (push, status) {
@@ -257,9 +257,9 @@ final class PhoneLink {
         return status == 400 && reply.contains("BadDeviceToken") ? Self.unknown : status
     }
 
-    private func ask(_ address: String, _ headers: [String: String], _ body: Data?, method: String = "POST", trial: Bool, _ now: Date) async throws -> (status: Int, reply: String, answer: HTTPURLResponse?) {
+    private func ask(_ address: String, _ headers: [String: String], _ body: Data?, method: String = "POST", patience: TimeInterval = 20, trial: Bool, _ now: Date) async throws -> (status: Int, reply: String, answer: HTTPURLResponse?) {
         guard let url = URL(string: address) else { return (0, "", nil) }
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        var request = URLRequest(url: url, timeoutInterval: patience)
         request.httpMethod = method
         request.httpBody = body
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -278,8 +278,14 @@ final class PhoneLink {
 
     /// A line for one card. It keeps the latest change for a phone that is offline.
     private func openChannel(trial: Bool, _ now: Date) async -> PhoneCard.Channel? {
-        let made = try? await ask(channels(trial: trial), ["content-type": "application/json"], Data(#"{"message-storage-policy":1,"push-type":"LiveActivity"}"#.utf8), trial: trial, now)
-        return made?.answer?.value(forHTTPHeaderField: "apns-channel-id").map { .init(id: $0, isTrial: trial) }
+        // Apple usually answers in under a second. Once it never did, and the card went without.
+        for _ in 0..<3 {
+            do {
+                let made = try await ask(channels(trial: trial), ["content-type": "application/json"], Data(#"{"message-storage-policy":1,"push-type":"LiveActivity"}"#.utf8), patience: 5, trial: trial, now)
+                return made.answer?.value(forHTTPHeaderField: "apns-channel-id").map { .init(id: $0, isTrial: trial) }
+            } catch { phoneLog.error("No channel: \(error.localizedDescription, privacy: .public)") }
+        }
+        return nil
     }
 
     /// Only once the next card is up: until then the last word on an old line may still be on its way to the phone.
