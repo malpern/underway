@@ -148,6 +148,17 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
     #expect(phone.isHidden(at: start + 1))
 }
 
+/// The phone never told of the card, lost it to an update of the app, and then said it had none.
+@Test func aCardThePhoneNeverToldOfIsStartedAgainWhenItSaysItHasNone() {
+    let busy = work("Busy", at: start)
+    var phone = paired()
+    _ = phone.next([busy], now: start)
+    phone.meet("s", isTrial: false, hasCard: false, said: start + 2)
+    #expect(phone.started != nil)
+    phone.meet("s", isTrial: false, hasCard: false, said: start + 600)
+    guard case .start = phone.next([busy], now: start + 601) else { Issue.record("still waiting for a card that is gone"); return }
+}
+
 @Test func whatWasSavedBeforeChannelsIsStillRead() throws {
     let old = Data(#"{"startToken":"s","cardToken":"c","isTrial":false,"isEnding":false}"#.utf8)
     #expect(try JSONDecoder().decode(PhoneCard.self, from: old).cardToken == "c")

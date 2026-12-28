@@ -57,7 +57,9 @@ public struct Letter: Sendable {
     public var name: String
     public var body: Data
     public var file: URL?
-    public init(_ name: String, _ body: Data = Data(), file: URL? = nil) { (self.name, self.body, self.file) = (name, body, file) }
+    /// When it was left, by iCloud's clock.
+    public var left: Date?
+    public init(_ name: String, _ body: Data = Data(), file: URL? = nil, left: Date? = nil) { (self.name, self.body, self.file, self.left) = (name, body, file, left) }
     public func read<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(type, from: body) }
 }
 
@@ -151,7 +153,7 @@ public actor Cloud: Mailbox {
             do {
                 let page = try await database.recordZoneChanges(inZoneWith: zone.zoneID, since: token)
                 for case .success(let change) in page.modificationResultsByID.values {
-                    letters.append(Letter(change.record.recordID.recordName, change.record.encryptedValues["body"] ?? Data(), file: (change.record["file"] as? CKAsset)?.fileURL))
+                    letters.append(Letter(change.record.recordID.recordName, change.record.encryptedValues["body"] ?? Data(), file: (change.record["file"] as? CKAsset)?.fileURL, left: change.record.modificationDate))
                 }
                 (token, more) = (page.changeToken, page.moreComing)
             } catch let error as CKError where error.code == .changeTokenExpired { token = nil }

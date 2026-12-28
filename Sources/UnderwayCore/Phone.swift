@@ -140,10 +140,12 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     }
 
     /// The phone says how to reach it. A new app there has no card, whatever the old one had.
-    public mutating func meet(_ token: String?, isTrial trial: Bool, hasCard: Bool) {
+    public mutating func meet(_ token: String?, isTrial trial: Bool, hasCard: Bool, said: Date? = nil) {
         let isNewApp = trial != isTrial || (token != nil && token != startToken && !hasCard)
         // iOS drops the card when the app is updated.
-        let lostCard = cardToken != nil && !hasCard
+        // Before it has told of the card, only word from well after the start counts: the card may still be on its way.
+        let isLate = started.flatMap { start in said.map { $0.timeIntervalSince(start) > 60 } } ?? false
+        let lostCard = (cardToken != nil || isLate) && !hasCard
         if isNewApp || lostCard { forget() }
         if token != nil || trial != isTrial { startToken = token }
         isTrial = trial
