@@ -186,8 +186,14 @@ private func paired() -> PhoneCard { var phone = PhoneCard(); phone.startToken =
         busy.line = "Step \(second)"
         if phone.next([busy], now: start + second) != nil { sent += 1 }
     }
-    #expect((20...30).contains(sent))
+    #expect((50...65).contains(sent))
     guard case .update(_, soon: true) = phone.next([work("A", .needsYou, at: start)], now: start + 3601) else { Issue.record("a question waited"); return }
+    // Refused by Apple, it is soon back to ordinary news, not a quarter of an hour later.
+    phone.failed(.update(Card([work("A", at: start)], now: start)!, soon: false))
+    _ = phone.next([work("A", at: start + 3700)], now: start + 3700)
+    var later = work("A", at: start + 3900)
+    later.line = "Later"
+    #expect(phone.next([later], now: start + 3900) != nil)
 }
 
 @Test func whatWasSavedBeforeChannelsIsStillRead() throws {

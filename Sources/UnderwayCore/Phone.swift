@@ -143,9 +143,9 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     static let idlePace: TimeInterval = 60
     /// Work keeps the card at least this long. With several agents busy, the first of the list changes all the time.
     static let hold: TimeInterval = 120
-    /// Measured in December 2026: a channel takes ten changes at once, then roughly one every minute or two, and refuses the
+    /// Measured in December 2026: a channel takes ten changes at once, then one a minute, and refuses the
     /// rest. Ordinary news leaves some, so a question never has to wait.
-    static let allowance = 10.0, refill: TimeInterval = 150, reserve = 5.0
+    static let allowance = 10.0, refill: TimeInterval = 65, reserve = 3.0
     /// How long a finished card stays, and an empty one, in case more work follows.
     static let afterDone: TimeInterval = 900, afterEmpty: TimeInterval = 120
     /// Apple ends a card after eight hours, so it is replaced a little before.
