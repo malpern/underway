@@ -45,6 +45,8 @@ public struct Card: Codable, Hashable, Sendable {
     public var recommended: String?
     /// Nothing runs any more, and the newest of it waits for the person's next message.
     public var isYourTurn: Bool?
+    /// Opens its conversation on the phone.
+    public var link: URL?
 
     /// Work silent for this long is taken for dead, so it doesn't hold the card up all day.
     static let forgotten: TimeInterval = 7200
@@ -69,6 +71,7 @@ public struct Card: Codable, Hashable, Sendable {
         // Said as "more running", so only what runs is counted.
         others = live.filter { $0.isRunning && $0.id != lead.id }.count
         isYourTurn = lead.isYourTurn
+        link = lead.link
         isAllDone = !isBusy
         let open = lead.state == .needsYou ? lead.question : nil
         question = open?.id
@@ -76,6 +79,24 @@ public struct Card: Codable, Hashable, Sendable {
         // Too long to press with confidence on a small card: the app has the room.
         if options.contains(where: { $0.count > 60 }) { options = [] }
         recommended = open?.recommended
+    }
+}
+
+/// A tap on the card always opens Underway first, which passes it on.
+public extension Card {
+    /// Nil opens Underway itself: a question is answered there.
+    var tap: URL? {
+        guard question == nil, let link else { return nil }
+        var tap = URLComponents(string: "underway://open")
+        tap?.queryItems = [.init(name: "link", value: link.absoluteString)]
+        return tap?.url
+    }
+
+    /// Only ever a conversation in Claude or ChatGPT, whatever the tap says.
+    static func link(from tap: URL) -> URL? {
+        guard tap.scheme == "underway", let text = URLComponents(url: tap, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "link" })?.value,
+              text.hasPrefix("https://claude.ai/code/") || text.hasPrefix("https://chatgpt.com/codex/") else { return nil }
+        return URL(string: text)
     }
 }
 

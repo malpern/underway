@@ -137,7 +137,7 @@ private struct Expanded: View {
             let shown = board.shown
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown.prefix(Board.most)) { work in
-                    Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, pick: { board.pick(work) }) { board.answer(work, $0) }
+                    Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
                             // Little Herd's own rows go when the agent does.
                             if work.id != work.session {
@@ -169,6 +169,9 @@ private struct Row: View {
     /// Its question is the one laid out in full.
     let isAsking: Bool
     let keyed: String?
+    /// Where a click leads, if anywhere.
+    let app: String?
+    let open: () -> Void
     let pick: () -> Void
     let answer: (String) -> Void
 
@@ -179,13 +182,13 @@ private struct Row: View {
             } else if work.state == .needsYou, work.question != nil {
                 Button(action: pick) { line }.buttonStyle(.plain).accessibilityHint("Shows the choices")
             } else {
-                line
+                if let app { Button(action: open) { line }.buttonStyle(Opens()).accessibilityHint("Opens \(app)") } else { line }
                 if showsSteps, work.isRunning, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
             }
         }
         .foregroundStyle(.white)
         .padding(.vertical, 8)
-        .help(work.agent.map { "\($0) is working on this" } ?? "")
+        .help(isAsking ? "" : app.map { "Open in \($0)" } ?? "")
     }
 
     private var line: some View {
@@ -206,7 +209,7 @@ private struct Row: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(work.elapsed(at: now))")
-        .accessibilityAddTraits(work.state == .needsYou ? [] : .isStaticText)
+        .accessibilityAddTraits(work.state == .needsYou || app != nil ? [] : .isStaticText)
     }
 
     private var spoken: String {
@@ -296,6 +299,17 @@ private struct Settled: ViewModifier {
             try? await Task.sleep(for: .milliseconds(600))
             ready = true
         }
+    }
+}
+
+/// A row that leads to its conversation. It lights up under the pointer, and otherwise looks like any other.
+private struct Opens: ButtonStyle {
+    @State private var isPointedAt = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(configuration.isPressed ? 0.2 : isPointedAt ? 0.11 : 0)).padding(.horizontal, -10).padding(.vertical, -6) }
+            .onHover { isPointedAt = $0 }
+            .animation(.easeOut(duration: 0.12), value: isPointedAt)
     }
 }
 

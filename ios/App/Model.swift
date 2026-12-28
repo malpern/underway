@@ -116,6 +116,31 @@ final class Model {
         }
     }
 
+    // MARK: Opening a conversation
+
+    struct Note: Equatable { var title: String, text: String }
+    /// Why a conversation didn't open.
+    var note: Note?
+
+    func open(_ work: Work) {
+        guard let link = work.link else {
+            return note = Note(title: "This one can’t be opened here", text: "It has no link for the iPhone. Open it on \(work.place.map { "the \($0)" } ?? "your Mac").")
+        }
+        open(link)
+    }
+
+    /// Straight into the app, never a web page.
+    func open(_ link: URL) {
+        Task {
+            if await UIApplication.shared.open(link, options: [.universalLinksOnly: true]) { return }
+            let isClaude = link.host() == "claude.ai"
+            // Claude's own way in, for when its web links open in the browser on this phone.
+            if isClaude, let direct = URL(string: "claude://code/\(link.lastPathComponent)"), await UIApplication.shared.open(direct) { return }
+            let app = isClaude ? "Claude" : "ChatGPT"
+            note = Note(title: "\(app) didn’t open", text: "Check that the \(app) app is on this iPhone and up to date.")
+        }
+    }
+
     func showCard(_ shown: Bool) {
         let old = isHidden
         isHidden = !shown

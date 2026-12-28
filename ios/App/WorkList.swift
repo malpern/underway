@@ -18,7 +18,9 @@ struct WorkList: View {
                     }
                     ForEach(model.work) { work in
                         Group {
-                            if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) } else { Row(work: work) }
+                            if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
+                            else if work.session != nil { Button { model.open(work) } label: { Row(work: work) }.buttonStyle(Opens()).accessibilityHint("Opens the conversation") }
+                            else { Row(work: work) }
                         }
                         // One piece while it moves, even when its mark or line changes on the way.
                         .geometryGroup()
@@ -48,6 +50,7 @@ struct WorkList: View {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
+        .alert(model.note?.title ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) {} message: { Text(model.note?.text ?? "") }
         .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
         // The only two touches: an answer landed, or it didn't.
         .sensoryFeedback(.success, trigger: model.landed)
@@ -68,6 +71,12 @@ private struct Nothing: View {
             description: Text("Underway reaches your Mac through iCloud. Sign in on this iPhone with the same Apple Account."))
         case .offline: ContentUnavailableView("Can’t reach iCloud", systemImage: "wifi.slash", description: Text("Check your connection. Underway keeps trying."))
         }
+    }
+}
+
+private struct Opens: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(.rect).opacity(configuration.isPressed ? 0.55 : 1).animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 

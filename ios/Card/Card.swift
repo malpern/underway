@@ -13,6 +13,7 @@ struct UnderwayCard: Widget {
             Face(card: card, isStale: context.isStale)
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .activityBackgroundTint(.black).activitySystemActionForegroundColor(.white)
+                .widgetURL(card?.tap)
         } dynamicIsland: { context in
             let card = context.state.card
             return DynamicIsland {
@@ -28,6 +29,7 @@ struct UnderwayCard: Widget {
             } minimal: {
                 if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.short)") }
             }
+            .widgetURL(card?.tap)
             .keylineTint(card?.state == .needsYou ? Tint.amber : nil)
         }
     }

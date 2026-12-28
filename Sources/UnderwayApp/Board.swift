@@ -33,6 +33,7 @@ final class Board {
     /// What Little Herd sees. None of it opens the island: only an agent's own question, problem or finish does.
     @ObservationIgnored private var seen: [Work] = []
     @ObservationIgnored private var isHeld = false
+    @ObservationIgnored private var conversations: [String: Conversation] = [:]
     /// News that came while a question was up. It gets its turn afterwards.
     @ObservationIgnored private var waiting: Set<String> = []
 
@@ -58,7 +59,7 @@ final class Board {
 
     func watch() {
         try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let descriptor = open(store.folder.path, O_EVTONLY)
+        let descriptor = Darwin.open(store.folder.path, O_EVTONLY)
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.reload() } }
@@ -70,7 +71,11 @@ final class Board {
 
     func reload() {
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = Work.together(store.all(), seen, now: Date())
+        let fresh = Work.together(store.all(), seen, now: Date()).map { work in
+            var work = work
+            work.link = work.phoneLink(conversations)
+            return work
+        }
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
         // An agent stopped at a permission prompt shows in amber but stays quiet: many are answered on the spot.
@@ -91,8 +96,8 @@ final class Board {
         loaded = true
     }
 
-    func see(_ herd: HerdWatch) {
-        seen = herd.work
+    func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+        (seen, self.conversations) = (herd.work, conversations)
         if isPartial != herd.isLost { isPartial = herd.isLost }
         reload()
         if isEmpty { set(open: false) }
@@ -211,6 +216,15 @@ final class Board {
             // On to the next question, or out of the way once the choice has been seen to land.
             if let next = nextQuestion { keyed = next } else { keyed = nil; if !pointerInside { settle(after: 1.2) } }
         } else if !pointerInside { settle(after: 1.2) }
+    }
+
+    func door(_ work: Work) -> Door? { work.door(conversations) }
+
+    /// The conversation comes up, and the island gets out of its way.
+    func open(_ work: Work) {
+        guard let door = door(work) else { return }
+        if !NSWorkspace.shared.open(door.url) { NSSound.beep() }
+        dismiss()
     }
 
     func remove(_ work: Work) { try? store.remove(work.id) }

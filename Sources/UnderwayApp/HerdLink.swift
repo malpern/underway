@@ -10,6 +10,7 @@ final class HerdLink {
     private static let app = "com.malpern.LittleHerd"
     private let board: Board
     private var watch = HerdWatch()
+    private let conversations = Conversations()
     /// The last thing logged, so a day of the same is one line.
     private var said = ""
 
@@ -40,7 +41,7 @@ final class HerdLink {
             watch.forget()
             say("Little Herd isn't watching from this Mac")
         }
-        board.see(watch)
+        board.see(watch, await conversations.all())
     }
 
     private func say(_ news: String) {

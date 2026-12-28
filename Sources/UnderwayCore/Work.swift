@@ -43,6 +43,8 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     /// The agent has stopped and waits for the person's next message. Quieter than a question. Not a state of its own,
     /// so a phone app from before this can still read the rest.
     public var isYourTurn: Bool?
+    /// Opens its conversation in Claude or ChatGPT on the phone.
+    public var link: URL?
 
     /// An agent is busy with it now.
     public var isRunning: Bool { state == .working && isYourTurn != true }

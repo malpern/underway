@@ -8,7 +8,7 @@ import Synchronization
     init() { CardWatch.start() }
 
     var body: some Scene {
-        WindowGroup { WorkList(model: model).preferredColorScheme(.dark) }
+        WindowGroup { WorkList(model: model).preferredColorScheme(.dark).onOpenURL { tap in Card.link(from: tap).map(model.open) } }
     }
 }
 
