@@ -73,7 +73,7 @@ final class Board {
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = Work.together(store.all(), seen, now: Date()).map { work in
             var work = work
-            work.link = work.phoneLink(conversations)
+            work.link = work.phoneLink(conversations) ?? work.link
             return work
         }
         guard fresh != work || !loaded else { return }

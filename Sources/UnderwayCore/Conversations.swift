@@ -54,7 +54,12 @@ public extension Work {
     func phoneLink(_ known: [String: Conversation]) -> URL? {
         guard let session else { return nil }
         if let thread = Self.id(session, of: "codex:") { return URL(string: "https://chatgpt.com/codex/open-app?codex_thread_id=\(thread)") }
-        return known[session]?.remote.flatMap { Self.id($0, of: "cse_") }.flatMap { URL(string: "https://claude.ai/code/session_\($0)") }
+        return known[session]?.remote.flatMap(Self.claude)
+    }
+
+    /// The Claude app and Claude Code write the same name with a different start.
+    static func claude(_ remote: String) -> URL? {
+        (id(remote, of: "cse_") ?? id(remote, of: "session_")).flatMap { URL(string: "https://claude.ai/code/session_\($0)") }
     }
 
     /// Its conversation on this Mac. One on another machine can't be opened from here, so Little Herd shows it.

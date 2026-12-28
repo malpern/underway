@@ -24,6 +24,8 @@ struct Herd: Decodable, Sendable {
         var needs: String?
         /// When the person last asked it for something.
         var askedAt: Date?
+        /// What claude.ai calls it. Since 0.1.109.
+        var remoteID: String?
     }
     var machines: [Machine]
 
@@ -71,6 +73,7 @@ public struct HerdWatch: Sendable {
                 var work = Work(id: session.id, title: session.title, agent: session.provider.capitalized, steps: [], step: 0, line: needs ?? session.activity ?? "",
                                 state: needs == nil ? .working : .needsYou, question: nil, started: began, updated: session.updatedAt)
                 work.session = session.id
+                work.link = session.remoteID.flatMap(Work.claude)
                 work.place = machine.isWatcher ? nil : machine.shortName.prefix(1).uppercased() + machine.shortName.dropFirst()
                 work.isYourTurn = isRunning || needs != nil ? nil : true
                 found[session.id] = work
@@ -103,9 +106,9 @@ public extension Work {
             guard let id = work.session, let agent = known[id] else { return work }
             // Finished work says it all, unless its agent has moved on to something else.
             if work.state != .done || agent.isYourTurn == true { covered.insert(id) }
-            guard work.state == .working else { return work }
             var work = work
-            work.place = agent.place
+            (work.place, work.link) = (agent.place, agent.link)
+            guard work.state == .working else { return work }
             // Its own steps stay, under what it is stopped on.
             if agent.state == .needsYou { (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started) }
             work.isYourTurn = agent.isYourTurn

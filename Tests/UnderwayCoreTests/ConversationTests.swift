@@ -48,3 +48,14 @@ private func work(_ session: String?, on place: String? = nil) -> Work {
     #expect(try #require(Card([one], now: .now)).tap == nil)
     #expect(Card.link(from: URL(string: "underway://open?link=https://example.com/code/")!) == nil)
 }
+
+@Test func aClaudeTaskOnAnotherMachineOpensOnThePhone() throws {
+    let answer = #"{"machines":[{"shortName":"air","isWatcher":false,"state":"live","sessions":[{"id":"claude:c9","provider":"claude","state":"active","title":"T","updatedAt":"2026-12-27T20:00:00Z","remoteID":"session_01Air"}]}]}"#
+    var watch = HerdWatch()
+    try watch.hear(Data(answer.utf8), now: .now)
+    // Whether only Little Herd sees it, or its agent reports it too, finished or not.
+    for own in [[], [work("claude:c9")], [{ var done = work("claude:c9"); done.state = .done; return done }()]] {
+        #expect(Work.together(own, watch.work, now: .now).allSatisfy { $0.link?.absoluteString == "https://claude.ai/code/session_01Air" })
+    }
+    #expect(Work.claude("session_01/../x") == nil)
+}
