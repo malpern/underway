@@ -19,8 +19,11 @@ struct WorkList: View {
                     ForEach(model.work) { work in
                         Group {
                             if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
-                            else if work.session != nil { Button { model.open(work) } label: { Row(work: work) }.buttonStyle(Opens()).accessibilityHint("Opens the conversation") }
-                            else { Row(work: work) }
+                            else {
+                                Button { model.open(work) } label: { Row(work: work) }
+                                    .buttonStyle(Opens())
+                                    .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
+                            }
                         }
                         // One piece while it moves, even when its mark or line changes on the way.
                         .geometryGroup()

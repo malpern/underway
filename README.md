@@ -12,7 +12,7 @@ Underway puts a small island at the top of your Mac's screen, around the notch o
 - **No made-up percentages.** The ring has one part for each step. The step under way glows, and work that goes quiet for ten minutes says so.
 - **Questions you can decide on.** Why it matters, what each choice leads to, which one the agent recommends, and a picture if it helps.
 - **Every agent, on every machine.** With [Little Herd](https://github.com/malpern/little-herd) watching from the same Mac, every Claude Code and Codex conversation it sees is here by itself, on this Mac or another. When an agent stops, its row says it's your turn, and a Claude Code conversation that can't go on without your permission or an answer turns amber (Codex doesn't say when it waits for one). The latest activity comes first.
-- **One click to the conversation.** Click a task to open it in Claude or ChatGPT, or in Little Herd when it runs on another machine. On the iPhone, a tap on a task or the card opens it in the Claude or ChatGPT app. A question opens Underway, where you answer it.
+- **One click to the conversation.** Click a task to open it in Claude or ChatGPT, or in Little Herd when it runs on another machine. On the iPhone, a tap on a task or the card opens it in the Claude or ChatGPT app. If a task has no conversation link, tapping its row explains why it can’t open. A question opens Underway, where you answer it.
 - **It stays out of the way.** It opens by itself only for a question, a problem or a finish, and disappears when there is no work.
 
 ## Install

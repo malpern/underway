@@ -124,7 +124,7 @@ final class Model {
 
     func open(_ work: Work) {
         guard let link = work.link else {
-            return note = Note(title: "This one can’t be opened here", text: "It has no link for the iPhone. Open it on \(work.place.map { "the \($0)" } ?? "your Mac").")
+            return note = Note(title: "No conversation link", text: "Underway didn’t receive a link for “\(work.title)”.")
         }
         open(link)
     }
