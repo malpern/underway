@@ -32,6 +32,8 @@ final class Board {
     @ObservationIgnored private var loaded = false
     /// What Little Herd sees. None of it opens the island: only an agent's own question, problem or finish does.
     @ObservationIgnored private var seen: [Work] = []
+    @ObservationIgnored private var retired: Set<String> = []
+    @ObservationIgnored private var inactive: [String: Date] = [:]
     @ObservationIgnored private var prompts: [String: Date] = [:]
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
@@ -73,6 +75,11 @@ final class Board {
     func reload() {
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let reported = store.all().filter { work in
+            if let id = work.session {
+                if retired.contains(id) { return false }
+                // A late progress update is better evidence than a stale snapshot.
+                if work.state == .working, let last = inactive[id], work.updated <= last + 1 { return false }
+            }
             guard let block = work.block, let session = work.session,
                   let prompt = prompts[session], prompt > work.updated else { return true }
             do { try store.dismiss(block); return false } catch { return true }
@@ -105,6 +112,8 @@ final class Board {
     }
 
     func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+        retired = herd.retired
+        inactive = herd.inactive
         prompts = herd.prompts
         (seen, self.conversations) = (herd.work, conversations)
         if isPartial != herd.isLost { isPartial = herd.isLost }

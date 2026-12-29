@@ -226,3 +226,30 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     board.see(HerdWatch())
     #expect(board.work.isEmpty)
 }
+
+@MainActor @Test func oldReportsCannotReviveRetiredOrStalledAgents() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder, now: { start })
+    let board = Board(store: store, tell: { _ in })
+    for id in ["helper", "archived", "stalled", "other"] {
+        try store.start(id, session: "codex:" + id)
+    }
+    var watch = HerdWatch()
+    let data = Data("""
+    {"machines":[{"shortName":"Test","isWatcher":true,"state":"live",
+    "retiredSessions":["codex:helper","codex:archived"],"sessions":[
+    {"id":"codex:stalled","provider":"codex","state":"stalled","title":"Task","updatedAt":"2027-01-15T08:00:00Z"}]}]}
+    """.utf8)
+    try watch.hear(data, now: start)
+    board.see(watch)
+    #expect(board.work.map(\.title) == ["other"])
+    try store.ask("stalled", "Continue?", options: [.init("Go", "Start")])
+    board.reload()
+    #expect(board.work.first?.state == .needsYou)
+    var waiting = session("codex:other", "waiting")
+    waiting["needs"] = "Needs permission in Codex"
+    try watch.hear(answer(mini: [waiting]), now: start)
+    board.see(watch)
+    #expect(board.work.first { $0.id == "other" }?.state == .needsYou)
+}
