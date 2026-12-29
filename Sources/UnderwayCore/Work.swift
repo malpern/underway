@@ -54,11 +54,13 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     }
     var report: UUID?
     var dismissed: Bool?
+    /// Only the exact report the watcher has superseded. New reports clear this.
+    var retired: Bool?
     public var block: Block? {
         state == .stuck ? Block(id: id, report: report, updated: updated) : nil
     }
     public func isVisible(at now: Date) -> Bool {
-        state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400)
+        retired != true && (state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400))
     }
 
     /// An agent is busy with it now.

@@ -76,9 +76,12 @@ final class Board {
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let reported = store.all().filter { work in
             if let id = work.session {
-                if retired.contains(id) { return false }
-                // A late progress update is better evidence than a stale snapshot.
-                if work.state == .working, let last = inactive[id], work.updated <= last + 1 { return false }
+                if work.state == .needsYou { return true }
+                let stale = work.state == .working && (inactive[id].map { work.updated <= $0 + 1 } ?? false)
+                if retired.contains(id) || stale {
+                    try? store.retire(work)
+                    return false
+                }
             }
             guard let block = work.block, let session = work.session,
                   let prompt = prompts[session], prompt > work.updated else { return true }
