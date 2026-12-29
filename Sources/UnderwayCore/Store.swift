@@ -83,15 +83,16 @@ public struct Store: Sendable {
     /// Returns false when that question is no longer open.
     @discardableResult
     public func answer(_ name: String, question: String, with option: String) throws -> Bool {
-        var accepted = false
-        try change(name) { work in
-            guard work.state == .needsYou, work.question?.id == question else { return }
+        try locked {
+            var work = try find(name)
+            guard work.state == .needsYou, work.question?.id == question else { return false }
             work.question?.answer = option
             work.state = .working
             work.line = "You chose: \(option)"
-            accepted = true
+            work.updated = now()
+            _ = try write(work)
+            return true
         }
-        return accepted
     }
 
     @discardableResult
@@ -119,6 +120,18 @@ public struct Store: Sendable {
             var current = try read(file(work.id))
             guard current.session == work.session, current.started == work.started, current.link != link else { return }
             current.link = link
+            _ = try write(current)
+        }
+    }
+
+    /// A disappearing watcher cannot bring an old progress line back. Compare
+    /// under the lock so a late poll cannot retire a new report or a question.
+    public func retire(_ work: Work) throws {
+        guard Self.validID(work.id), work.state != .needsYou else { return }
+        try locked {
+            var current = try read(file(work.id))
+            guard current == work else { return }
+            current.retired = true
             _ = try write(current)
         }
     }
@@ -183,6 +196,7 @@ public struct Store: Sendable {
             var work = try find(name)
             let before = work
             try body(&work)
+            work.retired = nil
             if work.session == nil { work.session = reportingSession }
             work.updated = now()
             return work.state == before.state && work == before ? work : try write(work)

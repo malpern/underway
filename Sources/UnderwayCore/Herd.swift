@@ -11,6 +11,7 @@ struct Herd: Decodable, Sendable {
         var isWatcher: Bool
         var state: String
         var sessions: [Session]
+        var retiredSessions: [String]?
     }
     struct Session: Decodable, Sendable {
         var id: String
@@ -47,6 +48,8 @@ public struct HerdWatch: Sendable {
 
     /// Only a fresh prompt proves work resumed. Tool output can arrive after a block.
     public private(set) var prompts: [String: Date] = [:]
+    public private(set) var retired: Set<String> = []
+    public private(set) var inactive: [String: Date] = [:]
     public private(set) var work: [Work] = []
     /// It should answer and doesn't. Said, because an empty list would look like nobody is working.
     public private(set) var isLost = false
@@ -86,6 +89,14 @@ public struct HerdWatch: Sendable {
         }
         for session in live.flatMap(\.sessions) where found[session.id]?.isRunning != true { turns[session.id] = nil }
         for work in found.values where work.isRunning { turns[work.id] = (work.started, now) }
+        // Never infer closure from a missing row. Older watchers omit retired IDs,
+        // and a live copy on a new machine wins over an archived source.
+        retired = Set(live.flatMap { $0.retiredSessions ?? [] }).subtracting(found.keys)
+        inactive = Dictionary(live.flatMap(\.sessions).compactMap { session -> (String, Date)? in
+            guard found[session.id] == nil, ["stalled", "completed", "waiting"].contains(session.state)
+                else { return nil }
+            return (session.id, session.updatedAt)
+        }, uniquingKeysWith: max)
         work = Work.inOrder(Array(found.values), now: now)
         (hasHeard, silent, isLost) = (true, nil, false)
     }
