@@ -79,3 +79,44 @@ public extension Work {
         return !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } ? String(id) : nil
     }
 }
+
+/// Some Claude shells omit the session variable. Only trust a live ancestor
+/// whose PID and start time both agree with Claude's own registration.
+public enum ClaudeParent {
+    private struct Registration: Decodable {
+        let pid: Int32
+        let procStart: String
+        let sessionId: String
+    }
+
+    static func session(from first: Int32, parent: (Int32) -> (Int32, Date)?,
+                        registration: (Int32) -> Data?) -> String? {
+        var pid = first
+        for _ in 0..<16 {
+            guard pid > 1, let (next, started) = parent(pid) else { break }
+            if let data = registration(pid),
+               let entry = try? JSONDecoder().decode(Registration.self, from: data),
+               entry.pid == pid, UUID(uuidString: entry.sessionId) != nil {
+                let format = DateFormatter()
+                format.locale = Locale(identifier: "en_US_POSIX")
+                format.timeZone = TimeZone(secondsFromGMT: 0)
+                format.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+                if format.string(from: started) == entry.procStart.split(separator: " ").joined(separator: " ") {
+                    return "claude:\(entry.sessionId)"
+                }
+            }
+            pid = next
+        }
+        return nil
+    }
+
+    public static func current() -> String? {
+        let folder = URL.homeDirectory.appending(path: ".claude/sessions")
+        return session(from: getppid(), parent: { pid in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+            return (Int32(info.pbi_ppid), Date(timeIntervalSince1970: Double(info.pbi_start_tvsec)))
+        }, registration: { try? Data(contentsOf: folder.appending(path: "\($0).json")) })
+    }
+}

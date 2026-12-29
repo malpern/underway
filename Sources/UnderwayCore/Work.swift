@@ -46,6 +46,21 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     /// Opens its conversation in Claude or ChatGPT on the phone.
     public var link: URL?
 
+    /// A dismissal belongs to just one report, even when the title is reused.
+    public struct Block: Codable, Equatable, Hashable, Sendable {
+        public let id: String
+        let report: UUID?
+        let updated: Date
+    }
+    var report: UUID?
+    var dismissed: Bool?
+    public var block: Block? {
+        state == .stuck ? Block(id: id, report: report, updated: updated) : nil
+    }
+    public func isVisible(at now: Date) -> Bool {
+        state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400)
+    }
+
     /// An agent is busy with it now.
     public var isRunning: Bool { state == .working && isYourTurn != true }
 

@@ -37,6 +37,7 @@ final class PhoneLink {
     private var endedCard: String?
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
+    private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
     private var pictures: Set<String> = []
     private var isLooking = false, lookAgain = false, isSharing = false, isSending = false
@@ -99,8 +100,21 @@ final class PhoneLink {
             lookAgain = false
             do {
                 let now = Date(), letters = try await mail.news()
-                for letter in letters { hear(letter, now) }
-                try await mail.remove(letters.map(\.name).filter { $0.hasPrefix("answer-") })
+                for letter in letters {
+                    hear(letter, now)
+                    if let block = letter.dismissal { pendingDismissals[letter.name] = block }
+                }
+                // CloudKit advances the change token on read. Retry local failures independently.
+                var consumed = letters.map(\.name).filter { $0.hasPrefix("answer-") }
+                for (name, block) in pendingDismissals {
+                    do {
+                        try store.dismiss(block)
+                        consumed.append(name)
+                    } catch { phoneLog.error("Couldn’t dismiss an alert. Will retry.") }
+                }
+                if !pendingDismissals.isEmpty { board.reload() }
+                try await mail.remove(consumed)
+                for name in consumed { pendingDismissals[name] = nil }
                 lookedAt = now
             } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
         } while lookAgain

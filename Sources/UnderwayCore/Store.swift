@@ -9,6 +9,7 @@ public struct Store: Sendable {
     }
 
     public let folder: URL
+    var reportingSession: String?
     let now: @Sendable () -> Date
 
     public init(folder: URL, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -29,7 +30,9 @@ public struct Store: Sendable {
 
     public func all() -> [Work] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }, now: now())
+        let time = now()
+        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }
+            .filter { $0.isVisible(at: time) }, now: time)
     }
 
     public func find(_ name: String) throws -> Work {
@@ -94,10 +97,41 @@ public struct Store: Sendable {
     @discardableResult
     public func finish(_ name: String, line: String, stuck: Bool = false) throws -> Work {
         try change(name) { work in
+            work.report = stuck ? UUID() : nil
+            work.dismissed = nil
             work.state = stuck ? .stuck : .done
             work.line = line
             work.question = nil
             if !stuck { work.step = work.steps.count }
+        }
+    }
+
+    // A title truncated at 60 characters may have a trailing hyphen.
+    private static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 60 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+    }
+
+    /// Keep a verified Claude link when the remote agent later leaves the live list.
+    public func remember(_ work: Work) throws {
+        guard let link = work.link, work.session?.hasPrefix("claude:") == true,
+              Work.claude(link.lastPathComponent) == link, Self.validID(work.id) else { return }
+        try locked {
+            var current = try read(file(work.id))
+            guard current.session == work.session, current.started == work.started, current.link != link else { return }
+            current.link = link
+            _ = try write(current)
+        }
+    }
+
+    /// Hiding keeps the record available to the next update. Never reset its clock.
+    public func dismiss(_ block: Work.Block) throws {
+        guard Self.validID(block.id) else { return }
+        try locked {
+            guard FileManager.default.fileExists(atPath: file(block.id).path) else { return }
+            var current = try read(file(block.id))
+            guard current.block == block, current.dismissed != true else { return }
+            current.dismissed = true
+            _ = try write(current)
         }
     }
 
@@ -149,6 +183,7 @@ public struct Store: Sendable {
             var work = try find(name)
             let before = work
             try body(&work)
+            if work.session == nil { work.session = reportingSession }
             work.updated = now()
             return work.state == before.state && work == before ? work : try write(work)
         }

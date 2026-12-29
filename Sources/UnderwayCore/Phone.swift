@@ -54,7 +54,7 @@ public struct Card: Codable, Hashable, Sendable {
     static let news: TimeInterval = 300
 
     public init?(_ all: [Work], now: Date) {
-        var live = all.filter { $0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten }
+        var live = all.filter { $0.isVisible(at: now) && ($0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten) }
         let isBusy = live.contains { $0.state != .done && $0.isYourTurn != true }
         live.removeAll { isBusy && $0.state == .done && now.timeIntervalSince($0.updated) > Self.news }
         guard let lead = live.first else { return nil }

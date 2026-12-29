@@ -140,7 +140,10 @@ private struct Expanded: View {
                     Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
                             // Little Herd's own rows go when the agent does.
-                            if work.id != work.session {
+                            if let block = work.block {
+                                Button("Dismiss alert") { board.hide(block) }
+                                Divider()
+                            } else if work.id != work.session {
                                 Button("Remove \u{201C}\(work.title)\u{201D}") { board.remove(work) }
                                 Divider()
                             }

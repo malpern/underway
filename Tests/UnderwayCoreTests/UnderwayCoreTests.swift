@@ -128,3 +128,74 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     board.reload()
     #expect(board.isOpen && board.shown.map(\.title) == ["Asking"])
 }
+
+@Test func lateSessionRepairsTheLinkWithoutReplacingItsOwner() async throws {
+    let desk = Desk()
+    let command = Command(store: desk.store, session: "codex:thread", now: { desk.now })
+    for verb in ["update", "ask", "stuck", "done"] {
+        try desk.store.start("Task")
+        let extra = verb == "ask" ? ["--option", "Yes: proceed", "--timeout", "0"] : []
+        _ = await command.run([verb, "Task", "News"] + extra)
+        let work = try desk.store.find("Task")
+        #expect(work.phoneLink([:])?.query == "codex_thread_id=thread")
+        _ = await Command(store: desk.store, session: "claude:other").run(["update", "Task", "More"])
+        #expect(try desk.store.find("Task").session == "codex:thread")
+    }
+}
+
+@Test func blockedAlertsExpireFromTheirLastReportOnly() throws {
+    let desk = Desk()
+    try desk.store.start("Task")
+    desk.pass(500)
+    try desk.store.finish("Task", line: "Blocked", stuck: true)
+    try desk.store.start("Choice")
+    try desk.store.ask("Choice", "Go?", options: [.init("Yes", "Proceed")])
+    desk.pass(86399)
+    #expect(desk.store.all().count == 2)
+    desk.pass(1)
+    #expect(desk.store.all().map(\.title) == ["Choice"])
+    #expect(Card([try desk.store.find("Task")], now: desk.now) == nil)
+    try desk.store.update("Task", line: "Back")
+    #expect(desk.store.all().count == 2)
+}
+
+@Test func aLateDismissalCannotHideAnotherBlockOrQuestion() throws {
+    let desk = Desk()
+    try desk.store.start("Task")
+    try desk.store.finish("Task", line: "Blocked", stuck: true)
+    let first = try #require(desk.store.find("Task").block)
+    let sent = try Letter.dismissal(first)
+    let received = try #require(sent.dismissal)
+    try desk.store.dismiss(received)
+    #expect(desk.store.all().isEmpty)
+    try desk.store.finish("Task", line: "Blocked", stuck: true)
+    try desk.store.dismiss(received)
+    #expect(desk.store.all().first?.state == .stuck)
+    try desk.store.ask("Task", "Continue?", options: [.init("Yes", "Proceed")])
+    try desk.store.dismiss(received)
+    #expect(desk.store.all().first?.state == .needsYou)
+}
+
+@Test func aRemoteLinkSurvivesSilenceButDoesNotTransferToANewTask() throws {
+    let desk = Desk()
+    var task = try desk.store.start("Task", session: "claude:a")
+    task.link = Work.claude("session_known")
+    try desk.store.remember(task)
+    #expect(try desk.store.find("Task").link == task.link)
+    try desk.store.start("Task", session: "claude:b")
+    try desk.store.remember(task)
+    #expect(try desk.store.find("Task").link == nil)
+}
+
+@Test func aLegacyAlertAtTheTitleLimitCanBeDismissed() throws {
+    let desk = Desk()
+    let title = String(repeating: "a", count: 59) + " task"
+    var legacy = try desk.store.start(title)
+    legacy.state = .stuck
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .secondsSince1970
+    try encoder.encode(legacy).write(to: desk.folder.appending(path: legacy.id + ".json"))
+    let block = try #require(desk.store.all().first?.block)
+    try desk.store.dismiss(block)
+    #expect(desk.store.all().isEmpty)
+}

@@ -29,6 +29,8 @@ final class Model {
         async let telling: Void = keepTelling()
         while !Task.isCancelled {
             await look()
+            let now = Date()
+            if work.contains(where: { !$0.isVisible(at: now) }) { work.removeAll { !$0.isVisible(at: now) } }
             try? await Task.sleep(for: .seconds(sending == nil ? 3 : 1))
         }
         await telling
@@ -88,7 +90,10 @@ final class Model {
             // The phone holds back until it has the key, so say it all now.
             if isNew { Task { await Told.shared.tell() } }
             hasDesk = true
-            if work != desk.work { work = desk.work }
+            let visible = desk.work.filter { item in
+                item.isVisible(at: Date()) && item.block.map { !hiddenBlocks.contains($0) } != false
+            }
+            if work != visible { work = visible }
             isHidden = desk.isHidden
             isPartial = desk.isPartial == true
             if let sending, !desk.work.contains(where: { $0.state == .needsYou && $0.question?.id == sending.question }) {
@@ -97,6 +102,23 @@ final class Model {
             }
         } else if letter.name.hasPrefix("picture-"), let file = letter.file, let data = try? Data(contentsOf: file) {
             pictures[String(letter.name.dropFirst("picture-".count))] = UIImage(data: data)
+        }
+    }
+
+    private var dismissing: Set<Work.Block> = []
+    private var hiddenBlocks: Set<Work.Block> = []
+
+    func dismiss(_ block: Work.Block) {
+        guard dismissing.insert(block).inserted else { return }
+        Task {
+            defer { dismissing.remove(block) }
+            do {
+                try await cloud.leave(Letter.dismissal(block))
+                hiddenBlocks.insert(block)
+                work.removeAll { $0.block == block }
+            } catch {
+                note = Note(title: "Couldn’t dismiss alert", text: "Check your iCloud connection and try again.")
+            }
         }
     }
 

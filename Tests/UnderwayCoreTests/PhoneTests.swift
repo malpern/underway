@@ -296,3 +296,26 @@ private actor SlowMail: Mailbox {
     #expect(await outbox.leave(handset))
     #expect(await mail.last == handset)
 }
+
+@MainActor @Test func aFailedDismissalRetriesWithoutHoldingUpOthers() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home.appending(path: "work"), now: { start })
+    let mail = FakeMail()
+    let board = Board(store: store, tell: { _ in })
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: board, store: store, mail: mail)
+    for name in ["a", "b"] {
+        try store.start(name)
+        try store.finish(name, line: "Blocked", stuck: true)
+        try await mail.drop("dismiss-" + name, try #require(store.find(name).block))
+    }
+    let file = store.folder.appending(path: "a.json")
+    let original = try Data(contentsOf: file)
+    try Data("incomplete".utf8).write(to: file)
+    await link.look()
+    #expect(await mail.removed == ["dismiss-b"])
+    try original.write(to: file)
+    await link.look()
+    #expect(await mail.removed == ["dismiss-b", "dismiss-a"])
+    #expect(store.all().isEmpty)
+}

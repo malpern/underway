@@ -32,6 +32,7 @@ final class Board {
     @ObservationIgnored private var loaded = false
     /// What Little Herd sees. None of it opens the island: only an agent's own question, problem or finish does.
     @ObservationIgnored private var seen: [Work] = []
+    @ObservationIgnored private var prompts: [String: Date] = [:]
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     /// News that came while a question was up. It gets its turn afterwards.
@@ -71,9 +72,16 @@ final class Board {
 
     func reload() {
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = Work.together(store.all(), seen, now: Date()).map { work in
+        let reported = store.all().filter { work in
+            guard let block = work.block, let session = work.session,
+                  let prompt = prompts[session], prompt > work.updated else { return true }
+            do { try store.dismiss(block); return false } catch { return true }
+        }
+        let originals = Dictionary(reported.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let fresh = Work.together(reported, seen, now: Date()).map { work in
             var work = work
             work.link = work.phoneLink(conversations) ?? work.link
+            if let original = originals[work.id], work.link != original.link { try? store.remember(work) }
             return work
         }
         guard fresh != work || !loaded else { return }
@@ -97,6 +105,7 @@ final class Board {
     }
 
     func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+        prompts = herd.prompts
         (seen, self.conversations) = (herd.work, conversations)
         if isPartial != herd.isLost { isPartial = herd.isLost }
         reload()
@@ -225,6 +234,10 @@ final class Board {
         guard let door = door(work) else { return }
         if !NSWorkspace.shared.open(door.url) { NSSound.beep() }
         dismiss()
+    }
+
+    func hide(_ block: Work.Block) {
+        do { try store.dismiss(block); reload() } catch { NSLog("Could not dismiss alert: %@", error.localizedDescription) }
     }
 
     func remove(_ work: Work) { try? store.remove(work.id) }

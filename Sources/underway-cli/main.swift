@@ -13,7 +13,8 @@ if let verb = arguments.first, ["start", "update", "ask", "stuck", "done"].conta
     try? open.run()
 }
 
-let result = await Command(store: Store(folder: Store.standardFolder(environment: environment)), session: Command.session(in: environment)).run(arguments)
+let owner = Command.session(in: environment) ?? (environment["UNDERWAY_HOME"] == nil ? ClaudeParent.current() : nil)
+let result = await Command(store: Store(folder: Store.standardFolder(environment: environment)), session: owner).run(arguments)
 if !result.output.isEmpty {
     let handle = result.status == 0 ? FileHandle.standardOutput : FileHandle.standardError
     handle.write(Data((result.output + "\n").utf8))

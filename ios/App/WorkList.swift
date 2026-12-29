@@ -20,9 +20,21 @@ struct WorkList: View {
                         Group {
                             if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
                             else {
-                                Button { model.open(work) } label: { Row(work: work) }
-                                    .buttonStyle(Opens())
-                                    .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
+                                HStack(spacing: 4) {
+                                    Button { model.open(work) } label: { Row(work: work) }
+                                        .buttonStyle(Opens())
+                                        .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
+                                    if let block = work.block {
+                                        Button { model.dismiss(block) } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .symbolRenderingMode(.hierarchical).font(.title2)
+                                                .frame(width: 44, height: 44)
+                                        }
+                                        .buttonStyle(Opens())
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Dismiss alert for \(work.title)")
+                                    }
+                                }
                             }
                         }
                         // One piece while it moves, even when its mark or line changes on the way.

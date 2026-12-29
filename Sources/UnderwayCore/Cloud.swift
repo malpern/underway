@@ -51,6 +51,11 @@ public struct Answer: Codable, Equatable, Sendable {
 /// Something left in iCloud. The name says which kind it is.
 public struct Letter: Sendable {
     public static let desk = "desk", handset = "handset"
+    public static func dismissal(_ block: Work.Block) throws -> Letter {
+        Letter("dismiss-\(UUID().uuidString)", try JSONEncoder().encode(block))
+    }
+    public var dismissal: Work.Block? { name.hasPrefix("dismiss-") ? read(Work.Block.self) : nil }
+
     public static func answer(_ question: String) -> String { "answer-\(question)" }
     public static func picture(_ question: String) -> String { "picture-\(question)" }
 

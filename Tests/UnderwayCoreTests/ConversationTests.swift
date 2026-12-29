@@ -59,3 +59,16 @@ private func work(_ session: String?, on place: String? = nil) -> Work {
     }
     #expect(Work.claude("session_01/../x") == nil)
 }
+
+@Test func onlyTheRegisteredParentWithTheSameStartTimeIdentifiesClaude() {
+    let id = UUID().uuidString
+    let data = Data("""
+    {"pid":42,"sessionId":"\(id)","procStart":"Thu Jan  1 00:00:00 1970"}
+    """.utf8)
+    func resolve(_ time: Double) -> String? {
+        ClaudeParent.session(from: 43, parent: { ($0 - 1, Date(timeIntervalSince1970: time)) },
+                             registration: { $0 == 42 ? data : nil })
+    }
+    #expect(resolve(0) == "claude:\(id)")
+    #expect(resolve(1) == nil)
+}

@@ -204,3 +204,25 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
         #expect(!board.isOpen && board.work.count == (index == 3 ? 0 : 1))
     }
 }
+
+@MainActor @Test func onlyANewPromptInTheSameConversationClearsAnAlert() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder, now: { start })
+    try store.start("Test", session: "claude:1")
+    try store.finish("Test", line: "Blocked", stuck: true)
+    let board = Board(store: store, tell: { _ in })
+    var watch = HerdWatch()
+    var other = session("claude:2", "active")
+    other["askedAt"] = (start + 5).ISO8601Format()
+    var original = session("claude:1", "active", at: start + 10)
+    try watch.hear(answer(mini: [other, original]), now: start + 10)
+    board.see(watch)
+    #expect(board.work.first?.state == .stuck)
+    original["askedAt"] = (start + 5).ISO8601Format()
+    try watch.hear(answer(mini: [original]), now: start + 10)
+    board.see(watch)
+    #expect(board.work.map(\.id) == ["claude:1"])
+    board.see(HerdWatch())
+    #expect(board.work.isEmpty)
+}

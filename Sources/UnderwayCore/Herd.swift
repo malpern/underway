@@ -45,6 +45,8 @@ public struct HerdWatch: Sendable {
     /// A clock survives a silence this long. After a longer one it may well be another turn.
     static let memory: TimeInterval = 600
 
+    /// Only a fresh prompt proves work resumed. Tool output can arrive after a block.
+    public private(set) var prompts: [String: Date] = [:]
     public private(set) var work: [Work] = []
     /// It should answer and doesn't. Said, because an empty list would look like nobody is working.
     public private(set) var isLost = false
@@ -58,6 +60,9 @@ public struct HerdWatch: Sendable {
 
     public mutating func hear(_ data: Data, now: Date) throws {
         let live = try Herd(data).machines.filter { $0.state == "live" }
+        prompts = Dictionary(live.flatMap(\.sessions).compactMap { session in
+            session.askedAt.map { (session.id, $0) }
+        }, uniquingKeysWith: max)
         let old = turns
         // What a machine out of reach was doing is remembered for a while. What a machine in reach says has ended is forgotten below.
         turns = old.filter { now.timeIntervalSince($0.value.seen) < Self.memory }
@@ -89,7 +94,7 @@ public struct HerdWatch: Sendable {
     public mutating func miss(now: Date) {
         silent = silent ?? now
         guard let silent, now.timeIntervalSince(silent) >= Self.patience else { return }
-        (work, isLost) = ([], true)
+        (work, prompts, isLost) = ([], [:], true)
     }
 
     /// Little Herd isn't in use on this Mac, so there is nothing to miss.
@@ -107,7 +112,7 @@ public extension Work {
             // Finished work says it all, unless its agent has moved on to something else.
             if work.state != .done || agent.isYourTurn == true { covered.insert(id) }
             var work = work
-            (work.place, work.link) = (agent.place, agent.link)
+            (work.place, work.link) = (agent.place, agent.link ?? work.link)
             guard work.state == .working else { return work }
             // Its own steps stay, under what it is stopped on.
             if agent.state == .needsYou { (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started) }

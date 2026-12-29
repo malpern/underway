@@ -42,6 +42,8 @@ public struct Command: Sendable {
 
     public init(store: Store, session: String? = nil, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }) {
+        var store = store
+        store.reportingSession = session
         self.store = store
         self.session = session
         self.now = now
