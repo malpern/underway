@@ -233,3 +233,18 @@ public struct Store: Sendable {
         return try body()
     }
 }
+
+extension Store {
+    // A watcher sends a bounded list. Absence from it never closes paused work.
+    public func pauses() throws -> [Work] {
+        let path = folder.appending(path: ".paused")
+        guard FileManager.default.fileExists(atPath: path.path) else { return [] }
+        return try JSONDecoder().decode([Work].self, from: Data(contentsOf: path)).filter(\.isPaused)
+    }
+
+    public func rememberPauses(_ rows: [Work]) throws {
+        try locked {
+            try JSONEncoder().encode(rows.filter(\.isPaused)).write(to: folder.appending(path: ".paused"), options: .atomic)
+        }
+    }
+}

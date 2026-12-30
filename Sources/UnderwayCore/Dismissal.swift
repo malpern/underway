@@ -16,6 +16,8 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
     // Older clients ignore the new fields. Never let them interpret a finish as
     // a thread mute. A colon cannot occur in a reported task's slug.
     private static func completionKey(_ id: String) -> String { "completed:" + id }
+    var isPause: Bool { pausedAt != nil && session == nil && task.hasPrefix("paused:") && finished == nil }
+    fileprivate var pausedAt: TimeInterval?
     let block: Work.Block?
     public private(set) var restored = false
 
@@ -24,8 +26,9 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
         id = UUID()
         self.date = date
         title = work.title
-        task = work.isSuccess ? Self.completionKey(work.id) : work.id
-        session = work.isSuccess ? nil : work.session
+        if work.isPaused { pausedAt = work.updated.timeIntervalSince1970 }
+        task = work.isPaused ? "paused:" + (work.session ?? work.id) : work.isSuccess ? Self.completionKey(work.id) : work.id
+        session = work.isPaused || work.isSuccess ? nil : work.session
         finishedSession = work.isSuccess ? work.session : nil
         started = work.started.timeIntervalSince1970
         block = work.block
@@ -45,6 +48,12 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
 
     public func hides(_ work: Work, prompts: [String: Date]) -> Bool {
         guard !restored, work.state != .needsYou else { return false }
+        if let pausedAt {
+            return work.isPaused && task == "paused:" + (work.session ?? work.id) &&
+                work.updated.timeIntervalSince1970 == pausedAt &&
+                (work.session.flatMap { prompts[$0] } ?? .distantPast) <= work.updated
+        }
+        if work.isPaused { return false }
         if let finished {
             return work.isSuccess && Self.completionKey(work.id) == task && work.started.timeIntervalSince1970 == started &&
                 work.updated.timeIntervalSince1970 == finished && work.session == finishedSession
@@ -77,6 +86,9 @@ public struct Inbox: Codable, Equatable, Sendable {
         // Two devices may dismiss the same row. Restore must undo both copies,
         // but an old restore must never unmute a subsequent dismissal.
         let index = changes.firstIndex {
+            if change.pausedAt != nil || $0.pausedAt != nil {
+                return change.task == $0.task && change.pausedAt == $0.pausedAt
+            }
             if change.finished != nil || $0.finished != nil {
                 return change.finished == $0.finished && change.task == $0.task &&
                     change.started == $0.started && change.session == $0.session
@@ -116,6 +128,10 @@ public struct Inbox: Codable, Equatable, Sendable {
 }
 
 public extension Dismissal {
+    static func pauses(_ rows: [Work], at now: Date) -> [Dismissal] {
+        rows.filter { $0.groupedPause(at: now) }.compactMap { Dismissal($0, at: now) }
+    }
+
     static func completions(_ rows: [Work], at now: Date) -> [Dismissal] {
         rows.filter { $0.isSuccess && $0.isVisible(at: now) }.compactMap { Dismissal($0, at: now) }
     }

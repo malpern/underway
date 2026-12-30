@@ -43,6 +43,33 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     /// The agent has stopped and waits for the person's next message. Quieter than a question. Not a state of its own,
     /// so a phone app from before this can still read the rest.
     public var isYourTurn: Bool?
+    public var pauseReason: String?
+    public var pauseReset: Date?
+
+    public var isPaused: Bool {
+        state == .working && isYourTurn == true && isCompacting != true &&
+            question == nil && (pauseReason == "usage" || pauseReason == "context")
+    }
+
+    public func groupedPause(at now: Date) -> Bool {
+        isPaused && now.timeIntervalSince(updated) >= Self.fresh
+    }
+
+    public static func pauseSummary(_ rows: [Work], at now: Date) -> String? {
+        let details = Set(rows.filter(\.isPaused).map { $0.pauseDetail(at: now) })
+        if details.count > 1 { return details.sorted().joined(separator: " · ") }
+        return details.first
+    }
+
+    public func pauseDetail(at now: Date) -> String {
+        let prefix = agent.map { $0 + " · " } ?? ""
+        if pauseReason == "context" { return prefix + "Context full" }
+        let reason = prefix + "Usage limit reached"
+        guard let reset = pauseReset else { return reason }
+        if reset <= now { return reason + " · Check availability" }
+        return reason + " · Resets at " + reset.formatted(date: .omitted, time: .shortened)
+            + " (in " + Self.span(reset.timeIntervalSince(now)) + ")"
+    }
     public var isCompacting: Bool?
     /// Opens its conversation in Claude or ChatGPT on the phone.
     public var link: URL?
@@ -128,6 +155,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         switch state {
         case .needsYou: question?.text ?? line
         case .working where isCompacting == true: "Compacting…"
+        case .working where isPaused: "Paused · " + pauseDetail(at: now)
         case .working where isYourTurn == true: "Your turn"
         case .working where isSilent(at: now): "No update for \(Self.span(now.timeIntervalSince(updated)))"
         default: line.isEmpty ? (steps.indices.contains(step) ? steps[step] : "Working") : line

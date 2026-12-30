@@ -26,6 +26,24 @@ final class Model {
 
     /// While the app is on screen.
     func follow() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            let rows = ["Unit conversion", "Export layout"].map { title in
+                let stamp = Date() - 240
+                var row = Work(id: "claude:" + UUID().uuidString, title: title, agent: "Claude",
+                               steps: [], step: 0, line: "", state: .working, question: nil, started: stamp, updated: stamp)
+                row.session = row.id
+                row.isYourTurn = true
+                row.pauseReason = "usage"
+                return row
+            }
+            var sample = Desk(key: "", work: rows, isHidden: false)
+            sample.inbox = Inbox()
+            sample.supportsGroups = true
+            receive(sample)
+            return
+        }
+        #endif
         async let telling: Void = keepTelling()
         while !Task.isCancelled {
             await look()
@@ -111,6 +129,14 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
+        if let pending = checkpoint, let reply = desk.checkpointReplies?.first(where: { $0.request == pending.id }),
+           pending.id == reply.request, reply.session == pending.session,
+           pending.server == desk.checkpointServer {
+            checkpoint = nil
+            checkpointMessage = reply.summary.map {
+                "Saved a partial checkpoint on the Mac. Changed paths included: \($0.changes). Excluded: \($0.excluded). No conversation was shared."
+            } ?? "Couldn’t verify a registered project on the Mac. Nothing was shared."
+        }
         if let request = modeRequest {
             if request.server != desk.modeServer || !desk.work.contains(where: { $0.session == request.session }) {
                 modeUnavailable()
@@ -139,6 +165,8 @@ final class Model {
             item.isVisible(at: now) && item.block.map { !hiddenBlocks.contains($0) } != false
         }
         let grouped = visible.filter { $0.grouped(at: now) }.sorted { $0.updated > $1.updated }
+        let blocked = visible.filter { $0.groupedPause(at: now) }.sorted { $0.updated > $1.updated }
+        if paused != blocked { paused = blocked }
         if completed != grouped { completed = grouped }
         if work != visible { work = visible }
         recent = inbox.recent(at: now)
@@ -146,6 +174,7 @@ final class Model {
     }
 
     var supportsGroups: Bool { desk?.supportsGroups == true }
+    private(set) var paused: [Work] = []
     private(set) var completed: [Work] = []
 
     func canDismiss(_ row: Work) -> Bool {
@@ -159,6 +188,11 @@ final class Model {
             return
         }
         hide([change])
+    }
+
+    func clearPaused(_ rows: [Work]) {
+        guard supportsGroups else { return }
+        hide(Dismissal.pauses(rows, at: Date()))
     }
 
     func clearCompleted(_ rows: [Work]) {
@@ -183,6 +217,13 @@ final class Model {
 
     private func send(_ changes: [Dismissal]) {
         guard let change = changes.first else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            for change in changes { desk?.inbox?.apply(change) }
+            refresh()
+            return
+        }
+        #endif
         pending.append(contentsOf: changes)
         refresh()
         Task {
@@ -231,6 +272,39 @@ final class Model {
     private(set) var modeRequest: ModeRequest?
     private(set) var modeResult: ModeReply?
     private(set) var modeMessage: String?
+
+    private(set) var checkpoint: CheckpointRequest?
+    private(set) var checkpointMessage: String?
+
+    func prepare(_ row: Work) {
+        guard checkpoint == nil, reach == .fine, let server = desk?.checkpointServer,
+              let session = row.session, let offer = desk?.checkpointOffers?[session], row.state == .working, row.place == nil,
+              work.contains(row) else {
+            checkpointMessage = "Check that your Mac is online and both apps are up to date."
+            return
+        }
+        let request = CheckpointRequest(server: server, session: session, date: Date(), offer: offer)
+        checkpoint = request
+        checkpointMessage = nil
+        Task {
+            do { try await cloud.leave(request.letter()) }
+            catch {
+                if checkpoint?.id == request.id {
+                    checkpoint = nil
+                    checkpointMessage = "Couldn’t reach the Mac."
+                }
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(80))
+            if checkpoint?.id == request.id {
+                checkpoint = nil
+                checkpointMessage = "The Mac hasn’t confirmed a checkpoint. Check your connection."
+            }
+        }
+    }
+
+    func resetCheckpointMessage() { checkpointMessage = nil }
 
     func checkMode(_ row: Work) {
         modeResult = nil

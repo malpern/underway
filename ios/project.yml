@@ -58,6 +58,21 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.UnderwayPhone.Card
+  UnderwayUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: UnderwayPhone }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.UnderwayUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: UnderwayPhone
 schemes:
   Underway:
     build: { targets: { UnderwayPhone: all } }
+    test:
+      targets:
+        - name: UnderwayUITests
+          parallelizable: true
+          randomExecutionOrder: true

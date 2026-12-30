@@ -5,7 +5,12 @@ import Synchronization
 @main struct UnderwayPhoneApp: App {
     @State private var model = Model()
     // Not tied to a window: a card arriving starts the app without one.
-    init() { CardWatch.start() }
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" { return }
+        #endif
+        CardWatch.start()
+    }
 
     var body: some Scene {
         WindowGroup { WorkList(model: model).preferredColorScheme(.dark).onOpenURL { tap in Card.link(from: tap).map(model.open) } }

@@ -114,6 +114,10 @@ final class PhoneLink {
                     try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
                 }
+                for letter in letters where letter.name.hasPrefix("checkpoint-") {
+                    await board.checkpoints.handle(letter, directories: board.localProjects)
+                    consumed.append(letter.name)
+                }
                 for letter in letters where letter.name.hasPrefix("mode-") {
                     await permissions.handle(letter, local: board.localCodex)
                     consumed.append(letter.name)
@@ -156,6 +160,9 @@ final class PhoneLink {
         var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
         desk.supportsGroups = true
+        desk.checkpointServer = board.checkpoints.server
+        desk.checkpointReplies = board.checkpoints.replies
+        desk.checkpointOffers = board.checkpoints.offers.filter { board.localProjects[$0.key] != nil }
         desk.modeServer = permissions.server
         desk.modeReply = permissions.reply
         desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }

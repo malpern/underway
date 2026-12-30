@@ -56,6 +56,45 @@ final class Board {
         AccessibilityNotification.Announcement("\(news.title) \(said). \(news.subtitle(at: Date()))").post()
     }
 
+    private var directories: [String: String] = [:]
+    let checkpoints = CheckpointRequests()
+    var localProjects: [String: String] {
+        guard !isPartial else { return [:] }
+        let eligible = Set(work.filter { $0.state == .working && $0.place == nil && $0.isCompacting != true &&
+            $0.question == nil && $0.provider != nil }.compactMap(\.session))
+        return directories.filter { eligible.contains($0.key) }
+    }
+
+    func prepareCheckpoint(_ session: String) {
+        guard localProjects[session] != nil, let offer = checkpoints.offers[session] else { return }
+        let alert = NSAlert()
+        alert.messageText = "Prepare a local handoff?"
+        alert.informativeText = "Save the branch, commit and names of changed files on this Mac. Switching providers is unavailable until the accounts and editing permissions can be verified."
+        alert.addButton(withTitle: "Prepare checkpoint")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            let request = CheckpointRequest(server: checkpoints.server, session: session, date: Date(), offer: offer)
+            guard var letter = try? request.letter() else { return }
+            letter.left = request.date
+            await checkpoints.handle(letter, directories: localProjects)
+            let result = NSAlert()
+            if let summary = checkpoints.replies.first(where: { $0.request == request.id })?.summary {
+                result.messageText = "Partial checkpoint saved on this Mac"
+                result.informativeText = "Included \(summary.changes) changed paths. Excluded \(summary.excluded). Nothing was shared."
+                result.addButton(withTitle: "Done")
+                result.addButton(withTitle: "Show checkpoints")
+                if result.runModal() == .alertSecondButtonReturn {
+                    NSWorkspace.shared.open(URL.homeDirectory.appending(path: ".local/state/little-herd-jobs/handoffs/checkpoints"))
+                }
+            } else {
+                result.messageText = "Couldn’t confirm a checkpoint"
+                result.informativeText = "Check that Little Herd is up to date and the project is registered on this Mac."
+                result.runModal()
+            }
+        }
+    }
+
     var localCodex: Set<String> {
         guard !isPartial else { return [] }
         let visible = Set(work.compactMap(\.session))
@@ -145,11 +184,28 @@ final class Board {
         loaded = true
     }
 
+    @ObservationIgnored private var paused: [Work]?
+
     func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+        directories = herd.localDirectories
+        checkpoints.refresh(directories, prompts: herd.prompts)
         retired = herd.retired
         inactive = herd.inactive
         prompts = herd.prompts
         (seen, self.conversations) = (herd.work, conversations)
+        let prior = paused ?? (try? store.pauses()) ?? []
+        let live = Set(seen.map(\.id))
+        for row in prior where !retired.contains(row.id) && !live.contains(row.id) {
+            if (prompts[row.id] ?? .distantPast) <= row.updated &&
+                (inactive[row.id] ?? .distantPast) <= row.updated {
+                seen.append(row)
+            }
+        }
+        let retained = seen.filter(\.isPaused).sorted { $0.id < $1.id }
+        if retained != prior {
+            do { try store.rememberPauses(retained); paused = retained }
+            catch { NSLog("Could not remember paused work") }
+        } else { paused = prior }
         if isPartial != herd.isLost { isPartial = herd.isLost }
         reload()
         if isEmpty { set(open: false) }
@@ -290,6 +346,10 @@ final class Board {
     func hideThread(_ row: Work) {
         guard let change = Dismissal(row, at: Date()) else { return }
         hide([change])
+    }
+
+    func clearPaused(_ rows: [Work]) {
+        hide(Dismissal.pauses(rows, at: Date()))
     }
 
     func clearCompleted(_ rows: [Work]) {

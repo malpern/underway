@@ -58,3 +58,16 @@ Each piece of work is one small file in `~/Library/Application Support/Underway/
 On its own, nothing leaves your Mac. If you use the iPhone app, your work is also kept in your own private iCloud, so your phone can read it. The card's updates are encrypted before they go through Apple's notification service. iCloud encrypts what it stores too, but only Advanced Data Protection keeps Apple from holding a key.
 
 `swift test` runs the tests. MIT license.
+
+### Paused tasks and local recovery
+
+A supporting watcher can report a conversation stopped by a usage limit.
+After two minutes, open **Paused** for the individual tasks. Dismiss a pause
+or the group, undo within six seconds, or use Recently Dismissed. A reset
+does not restart a task. A new prompt or active work brings it back.
+
+For a registered project, use **Handoff** from the Mac menu or the phone’s
+leading swipe or context menu. Preparing a checkpoint asks Little Herd to
+save Git metadata on the Mac. The phone receives counts only. The checkpoint
+is partial. This version does not authorize a new provider or move editing
+ownership. Older coordinators cannot confirm a checkpoint.

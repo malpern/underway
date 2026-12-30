@@ -14,6 +14,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.board = board
         island = IslandController(board: board)
         board.watch()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1",
+           ProcessInfo.processInfo.environment["UNDERWAY_HOME"] != nil {
+            let stamp = (Date() - 240).ISO8601Format()
+            let rows = ["Unit conversion", "Export layout"].enumerated().map { index, title in
+                ["id": "claude:" + UUID().uuidString.lowercased(), "title": title, "provider": "claude",
+                 "state": "waiting", "pauseReason": "usage", "updatedAt": stamp]
+            }
+            let machine: [String: Any] = ["isWatcher": true, "state": "live", "shortName": "Local", "sessions": rows]
+            var watch = HerdWatch()
+            if let data = try? JSONSerialization.data(withJSONObject: ["machines": [machine]]) {
+                try? watch.hear(data, now: Date())
+                board.see(watch)
+                board.openByHand()
+            }
+            return
+        }
+        #endif
         herd = HerdLink(board: board)
         herd?.start()
         // The same as the menu's switch, for setting it from a script: open -a Underway --args --open-at-login

@@ -458,3 +458,123 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(try store.find("Build").question?.answer == nil)
     board.closeByKey()
 }
+
+@Test func onlyAnExplicitPauseSurvivesTheTurnTimeout() throws {
+    var watch = HerdWatch()
+    var row = session("codex:x", "waiting")
+    row["pauseReason"] = "usage"
+    try watch.hear(answer(mini: [row]), now: start + 90000)
+    let paused = try #require(watch.work.first)
+    #expect(paused.subtitle(at: start).contains("Usage limit reached"))
+    #expect(paused.isVisible(at: start + 90000))
+    let change = try #require(Dismissal(paused, at: start + 200))
+    #expect(change.hides(paused, prompts: [:]))
+    for state in ["active", "waiting"] {
+        var fresh = session("codex:x", state, at: start + 201)
+        if state == "waiting" { fresh["needs"] = "permission-prompt" }
+        try watch.hear(answer(mini: [fresh]), now: start + 201)
+        let work = try #require(watch.work.first)
+        #expect(!change.hides(work, prompts: [:]))
+        #expect(Card([paused, work], now: start + 201)?.line != paused.subtitle(at: start))
+    }
+}
+
+@Test func groupedPauseHasItsOwnUndoAndNeverDismissesADecision() throws {
+    var watch = HerdWatch()
+    var row = session("claude:x", "waiting")
+    row["pauseReason"] = "context"
+    try watch.hear(answer(mini: [row]), now: start)
+    let paused = try #require(watch.work.first)
+    #expect(!paused.groupedPause(at: start + 119))
+    #expect(paused.groupedPause(at: start + 120))
+    #expect(!paused.isSuccess)
+    var compacting = paused
+    compacting.isCompacting = true
+    #expect(!compacting.isPaused)
+    var inbox = Inbox()
+    let change = try #require(Dismissal.pauses([paused], at: start + 120).first)
+    inbox.apply(change)
+    #expect(inbox.visible([paused], prompts: [:]).isEmpty)
+    #expect(inbox.visible([paused], prompts: [paused.id: start + 1]) == [paused])
+    row["needs"] = "permission-prompt"
+    try watch.hear(answer(mini: [row]), now: start + 120)
+    #expect(watch.work.first?.state == .needsYou)
+    #expect(inbox.visible(watch.work, prompts: [:]) == watch.work)
+    inbox.apply(change.undo)
+    inbox.apply(change)
+    #expect(inbox.visible([paused], prompts: [:]) == [paused])
+}
+
+@Test @MainActor func aPauseOutlivesRotationAndRestartUntilWorkResumes() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = Store(folder: root, now: { start })
+    var watch = HerdWatch()
+    var row = session("claude:x", "waiting")
+    row["pauseReason"] = "usage"
+    try watch.hear(answer(mini: [row]), now: start)
+    Board(store: store, tell: { _ in }).see(watch)
+    let board = Board(store: store, tell: { _ in })
+    try watch.hear(answer(), now: start + 90000)
+    board.see(watch)
+    #expect(board.work.first?.isPaused == true)
+    try watch.hear(answer(mini: [session("claude:x", "active", at: start + 90001)]), now: start + 90001)
+    board.see(watch)
+    #expect(board.work.first?.isRunning == true)
+    #expect(try store.pauses().isEmpty)
+}
+
+@Test @MainActor func checkpointRequestUsesOnlyTheLocalProjectOnce() async throws {
+    actor Calls {
+        var count = 0
+        func prepare(_ session: String, _ directory: String) throws -> CheckpointSummary {
+            #expect(session == "codex:x")
+            #expect(directory == "/fixture")
+            count += 1
+            return try JSONDecoder().decode(CheckpointSummary.self, from: Data(#"{"changes":2,"excluded":1,"shared":false}"#.utf8))
+        }
+    }
+    let calls = Calls()
+    let adapter = LocalCheckpoint { try await calls.prepare($0, $1) }
+    let handler = CheckpointRequests(coordinator: adapter, clock: { start })
+    handler.refresh(["codex:x": "/fixture"], prompts: [:])
+    let offer = try #require(handler.offers["codex:x"])
+    let request = CheckpointRequest(server: handler.server, session: "codex:x", date: start, offer: offer)
+    var letter = try request.letter()
+    let directories = ["codex:x": "/fixture"]
+    letter.left = start - 45
+    await handler.handle(letter, directories: directories)
+    #expect(handler.replies.isEmpty)
+    letter.left = start
+    await handler.handle(letter, directories: directories)
+    await handler.handle(letter, directories: directories)
+    #expect(handler.replies.first?.summary?.changes == 2)
+    let restarted = CheckpointRequests(coordinator: adapter, clock: { start })
+    await restarted.handle(letter, directories: directories)
+    #expect(restarted.replies.isEmpty)
+    let repeated = CheckpointRequest(server: handler.server, session: "codex:x", date: start, offer: offer)
+    var retry = try repeated.letter()
+    retry.left = start
+    await handler.handle(retry, directories: directories)
+    #expect(handler.replies.last?.summary?.changes == 2)
+    handler.refresh(directories, prompts: ["codex:x": start])
+    let stale = CheckpointRequest(server: handler.server, session: "codex:x", date: start, offer: offer)
+    var late = try stale.letter()
+    late.left = start
+    await handler.handle(late, directories: directories)
+    #expect(handler.replies.last?.summary == nil)
+    #expect(await calls.count == 1)
+}
+
+@Test func pausedMailCannotBeMistakenForCompletedMail() throws {
+    var watch = HerdWatch()
+    var row = session("claude:x", "waiting")
+    row["pauseReason"] = "usage"
+    try watch.hear(answer(mini: [row]), now: start)
+    let changes = Dismissal.pauses(watch.work, at: start + 130)
+    let letter = try Letter.batch(changes)
+    #expect(letter.name.hasPrefix("paused-"))
+    #expect(letter.batch == changes)
+    #expect(Letter("completed-old", letter.body).batch == nil)
+    #expect(try Letter.batch(changes.map(\.undo)).batch == changes.map(\.undo))
+}

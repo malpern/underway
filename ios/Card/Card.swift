@@ -43,6 +43,7 @@ extension Card {
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where isCompacting == true: "Compacting"
+        case .working where isPaused == true: "Paused"
         case .working where isYourTurn == true: "Yours"
         case .working where others > 0: "\(others + 1)"
         case .working where !steps.isEmpty: "\(min(step + 1, steps.count)) of \(steps.count)"
