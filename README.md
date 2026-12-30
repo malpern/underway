@@ -131,3 +131,14 @@ stopped. It can resume independently. The Mac verifies the edit and saves
 the original privately. Each additional edit needs a new review. Tests
 and external operations do not run automatically.
 If the task changes or consent expires, reopen Handoff for a new preview.
+
+### Trying Handoff on iPhone
+
+On a paired Mac with a matching Little Herd, start a one-day rehearsal with
+Little Herd’s local `scripts/handoff-rehearsal start` command. Open **Handoffs
+available** on the phone. Only the two **Demo** tasks have a simulated source
+at 5%. Their sources are already stopped. Review the destination and request
+before approving. Replies and edits use real subscription capacity and any
+configured extra usage. **Review entire task** limits edits to the disposable
+checkout. Enable the conversation option to keep talking after the edit.
+Use `scripts/handoff-rehearsal stop` on the Mac to remove the demo rows.

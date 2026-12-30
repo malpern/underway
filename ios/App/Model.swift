@@ -29,7 +29,7 @@ final class Model {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
             let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
-            let rows = ["Unit conversion", "Export layout"].map { title in
+            var rows = ["Unit conversion", "Export layout"].map { title in
                 let stamp = Date() - 240
                 var row = Work(id: (reverse ? "codex:" : "claude:") + UUID().uuidString, title: title, agent: reverse ? "Codex" : "Claude",
                                steps: [], step: 0, line: "", state: .working, question: nil, started: stamp, updated: stamp)
@@ -37,6 +37,17 @@ final class Model {
                 row.isYourTurn = true
                 row.pauseReason = "usage"
                 return row
+            }
+            let grouped = ProcessInfo.processInfo.environment["GROUP_PREVIEW"] == "1"
+            if grouped {
+                for i in rows.indices {
+                    let source = i == 0 ? "Claude" : "Codex"
+                    rows[i].id = source.lowercased() + ":demo-" + UUID().uuidString
+                    rows[i].session = rows[i].id
+                    rows[i].agent = source
+                    rows[i].title = i == 0 ? "Demo · Claude → Codex" : "Demo · Codex → Claude"
+                    rows[i].pauseReason = nil
+                }
             }
             var sample = Desk(key: "", work: rows, isHidden: false)
             if ProcessInfo.processInfo.environment["UNDERWAY_TIME_PREVIEW"] == "1" {
@@ -61,6 +72,7 @@ final class Model {
                 sample.continuity = true
                 sample.lowCapacity = [rows[0].id: CapacityOffer(token: "test", remaining: 5, alternate: 68,
                     reset: Date().timeIntervalSince1970 + 7200, validUntil: Date().timeIntervalSince1970 + 200)]
+                if grouped, let offer = sample.lowCapacity?[rows[0].id] { sample.lowCapacity?[rows[1].id] = offer }
             }
             receive(sample)
             return

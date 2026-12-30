@@ -773,3 +773,15 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     try await send(handler.server)
     #expect(await log.count == 1)
 }
+
+@Test func rehearsalUsesOnlyItsTwoPrivateFoldersAndExpires() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let key = UUID()
+    let sample = HandoffRehearsal(run: key, started: start.timeIntervalSince1970)
+    let pairs = sample.rows(at: start, base: base)
+    #expect(pairs.map { $0.0.session } == ["claude:demo-", "codex:demo-"].map { $0 + key.uuidString.lowercased() })
+    #expect(pairs.allSatisfy { !$0.0.isRunning && $0.0.isYourTurn == true && $0.0.provider != nil })
+    #expect(pairs.map { $0.1 } == ["Codex","Claude"].map { base.path + "/" + key.uuidString.lowercased() + "/Demo to " + $0 })
+    #expect(sample.rows(at: start - 1, base: base).isEmpty)
+    #expect(sample.rows(at: start + 86400, base: base).isEmpty)
+}

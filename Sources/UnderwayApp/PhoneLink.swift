@@ -245,7 +245,7 @@ final class PhoneLink {
 
     /// Leaves the work where the phone's app can read it.
     private func share() async {
-        var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        var desk = Desk(key: seal.text, work: board.phoneWork, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
         desk.supportsGroups = true
         desk.isolatedReview = FileManager.default.isExecutableFile(atPath: IsolatedHelper.executable.path) ? true : nil
@@ -276,6 +276,10 @@ final class PhoneLink {
                 pictures.insert(id)
             }
             try await mail.leave(Letter(Letter.desk, body))
+            if !board.samples.isEmpty {
+                let count = board.samples.filter { desk.lowCapacity?[$0.id]?.current(at: Date()) == true && desk.checkpointOffers?[$0.id] != nil }.count
+                phoneLog.notice("Rehearsal offers delivered to iCloud: \(count, privacy: .public)")
+            }
             (shared, sharedAt) = (desk, Date())
             let over = pictures.subtracting(asked.keys)
             try await mail.remove(over.map(Letter.picture))

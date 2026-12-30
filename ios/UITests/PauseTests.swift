@@ -257,3 +257,36 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testRehearsalOpensBothDestinations() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW", "GROUP_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        app.launch()
+        defer { app.terminate() }
+        let group = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Handoffs available'")).firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 15))
+        group.tap()
+        let offers = app.buttons.matching(identifier: "capacity-offer")
+        XCTAssertEqual(offers.count, 2)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        for index in 0...1 {
+            let item = offers.element(boundBy: index)
+            let direction = item.label.contains("Claude →") ? "Claude → Codex" : "Codex → Claude"
+            item.tap()
+            XCTAssertTrue(app.staticTexts[direction].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Review conversation"].exists)
+            app.buttons["Done"].tap()
+        }
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}
