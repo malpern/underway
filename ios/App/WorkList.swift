@@ -768,7 +768,7 @@ private struct TaskConsent: View {
                     let elapsed = tick.date >= deadline
                     Group {
                         if elapsed {
-                            Text("Review expired. Check the latest files and confirm again.")
+                            Text("Review expired. A fresh review includes all eligible files again. Recheck exclusions before sharing.")
                         } else {
                             Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
                         }
