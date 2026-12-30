@@ -14,8 +14,15 @@ final class Board {
     private(set) var isOpen = false
     /// Little Herd has stopped answering, so only what agents report is here.
     private(set) var isPartial = false
-    /// Nothing to show and nothing to say.
-    var isEmpty: Bool { work.isEmpty && !isPartial && undo == nil && !(isOpen && !recent.isEmpty) }
+    // Presentation only. Never treat a remote request as a writable session.
+    var handoff: Work?
+    var displayed: [Work] {
+        guard let handoff else { return work }
+        var rows = work
+        rows.insert(handoff, at: rows.firstIndex { $0.state != .needsYou && $0.state != .stuck } ?? rows.endIndex)
+        return rows
+    }
+    var isEmpty: Bool { displayed.isEmpty && !isPartial && undo == nil && !(isOpen && !recent.isEmpty) }
     /// Work the island opened by itself to announce. Nil when the person opened it.
     private(set) var announced: String?
 
@@ -167,8 +174,8 @@ final class Board {
         return Set(seen.filter { $0.provider == .codex && $0.place == nil && visible.contains($0.id) }.map(\.id))
     }
 
-    var lead: Work? { work.first }
-    var shown: [Work] { announced.map { id in work.filter { $0.id == id } } ?? work }
+    var lead: Work? { displayed.first }
+    var shown: [Work] { announced.map { id in work.filter { $0.id == id } } ?? displayed }
 
     /// The work whose question is laid out in full: the one picked, else the one waiting longest.
     private var expandedQuestion: Work? {

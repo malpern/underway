@@ -74,7 +74,18 @@ final class Model {
                     reset: Date().timeIntervalSince1970 + 7200, validUntil: Date().timeIntervalSince1970 + 200)]
                 if grouped, let offer = sample.lowCapacity?[rows[0].id] { sample.lowCapacity?[rows[1].id] = offer }
             }
+            if ProcessInfo.processInfo.environment["HANDOFF_TIME_PREVIEW"] == "1", let server = sample.checkpointServer {
+                let request = IsolatedRequest(operation: "takeover", server: server,
+                                              session: "claude:sample", at: Date())
+                if let group = request.timingGroup { sample.handoffDurations = [group: 105] }
+                isolatedPending = request
+                taskProgress = IsolatedRequest.statusLine("Waiting for Codex · Step 1 · 10s")
+            }
             receive(sample)
+            if ProcessInfo.processInfo.arguments.contains("-localCard"), CardKey.seal == nil {
+                CardKey.keep(Seal().text)
+                await CardWatch.draw(sample.work)
+            }
             return
         }
         #endif
@@ -149,7 +160,7 @@ final class Model {
            letter.name == "taskProgress-" + pending.id.uuidString,
            let update = letter.read(IsolatedReply.self), update.matches(pending),
            let at = letter.left, Date().timeIntervalSince(at) < 120, !stoppingTask {
-            taskProgress = update.result.progress
+            taskProgress = update.result.progress.map(IsolatedRequest.statusLine)
         } else if letter.name.hasPrefix("isolatedResult-"), let reply = letter.read(IsolatedReply.self),
            letter.name == reply.name, let stamp = letter.left, (-5..<900).contains(Date().timeIntervalSince(stamp)) {
             if let request = isolatedPending, reply.matches(request) {
@@ -347,6 +358,10 @@ final class Model {
     private var openSession: String?
     private var restoredTask = false
     private(set) var taskProgress: String?
+    var pendingEstimate: Work? {
+        guard let request = isolatedPending, request.timingGroup != nil, !stoppingTask else { return nil }
+        return request.timedWork(desk?.checkpointServer == request.server ? desk?.handoffDurations : nil)
+    }
     private(set) var stoppingTask = false
     private(set) var conversationList: [ConversationInfo]?
     private(set) var dialogue: SuccessorChat?

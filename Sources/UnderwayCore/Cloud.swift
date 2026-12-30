@@ -17,6 +17,7 @@ public struct Desk: Codable, Equatable, Sendable {
     public var isolatedReview: Bool?
     public var taskHandoff: Bool?
     public var continuity: Bool?
+    public var handoffDurations: [String: TimeInterval]?
     public var lowCapacity: [String: CapacityOffer]?
     public var checkpointReplies: [CheckpointReply]?
     public var checkpointOffers: [String: UUID]?
@@ -468,5 +469,34 @@ public struct IsolatedReply: Codable, Sendable {
     public func letter() throws -> Letter { Letter(name, try JSONEncoder().encode(self)) }
     public func matches(_ request: IsolatedRequest) -> Bool {
         id == request.id && server == request.server && session == request.session && offer == request.offer
+    }
+}
+
+extension IsolatedRequest {
+    public var timingGroup: String? {
+        guard ["preview","takeover","continue","apply"].contains(action) else { return nil }
+        let direction = session.hasPrefix("claude:") ? "codex" : "claude"
+        let family = session.contains(":demo-") ? "sample" : "regular"
+        let mode = taskMode == true ? "task" : includeFile ? "file" : "brief"
+        return [family, direction, action, mode].joined(separator: ".")
+    }
+
+    public func timedWork(_ durations: [String: TimeInterval]?) -> Work {
+        let start = Date(timeIntervalSince1970: issued)
+        let target = session.hasPrefix("claude:") ? "Codex" : "Claude"
+        var work = Work(id: "handoff:" + id.uuidString, title: "Handoff", agent: nil,
+                        steps: [], step: 0, line: "Continuing in " + target, state: .working,
+                        question: nil, started: start, updated: start)
+        if let key = timingGroup, let seconds = durations?[key], (1...700).contains(seconds) {
+            work.estimatedFinish = start + seconds
+        }
+        return work
+    }
+
+    public static func statusLine(_ progress: String) -> String {
+        // Older coordinators append elapsed seconds after the step number.
+        guard progress.hasPrefix("Waiting for "), progress.contains(" · Step "),
+              let tail = progress.range(of: #" · [0-9]+s$"#, options: .regularExpression) else { return progress }
+        return String(progress[..<tail.lowerBound])
     }
 }

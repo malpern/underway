@@ -307,3 +307,40 @@ private extension Store {
         return (times[(times.count - 1) / 2] + times[times.count / 2]) / 2
     }
 }
+
+// One writer (PhoneLink). Keep only the operation class and measured duration.
+// Never train on a refused, stopped or incomplete operation.
+extension Store {
+    private var handoffFile: URL { folder.appending(path: ".handoff-times") }
+
+    private func history(at date: Date) -> [Timing] {
+        guard let data = try? Data(contentsOf: handoffFile),
+              let runs = try? JSONDecoder().decode([Timing].self, from: data) else { return [] }
+        return runs.filter { (0..<2592000).contains(date.timeIntervalSince($0.ended)) }
+    }
+
+    public func recordHandoff(_ request: IsolatedRequest, result: IsolatedResult, started: Date) {
+        let end = now()
+        let seconds = end.timeIntervalSince(started)
+        guard let key = request.timingGroup, result.problem == nil, (1...700).contains(seconds),
+              request.action == "takeover" ? result.finished == true :
+                request.action == "preview" ? result.scope != nil :
+                request.action == "apply" ? result.applied != nil : result.answer != nil || result.chat != nil
+        else { return }
+        var runs = history(at: end)
+        runs.append(Timing(key: key, ended: end, duration: seconds))
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(runs.suffix(256)).write(to: handoffFile, options: .atomic)
+    }
+
+    public func handoffDurations() -> [String: TimeInterval]? {
+        let groups = Dictionary(grouping: history(at: now()), by: \.key)
+        let predictions = groups.compactMapValues { group -> TimeInterval? in
+            let values = group.suffix(5).map(\.duration).sorted()
+            guard values.count >= 4, let low = values.first, let high = values.last,
+                  low >= 1, high <= 700, high <= low * 1.25 else { return nil }
+            return (values[(values.count - 1)/2] + values[values.count/2]) / 2
+        }
+        return predictions.isEmpty ? nil : predictions
+    }
+}

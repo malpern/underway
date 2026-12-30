@@ -71,7 +71,7 @@ final class PhoneLink {
 
     func start() {
         Task { [weak self, board] in
-            for await _ in Observations({ (board.work, board.inbox, board.lowCapacity) }) {
+            for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity) }) {
                 self?.send()
                 await self?.share()
                 // A burst of news is left once, not line by line.
@@ -131,6 +131,9 @@ final class PhoneLink {
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
             guard let running = board.checkpoints.running, running.request.id == request.id else { return }
+            if board.handoff == nil {
+                board.handoff = request.timedWork(store.handoffDurations())
+            }
             let query = IsolatedRequest(controlFor: request, cancel: false, at: Date())
             guard let result = try? await IsolatedHelper.installed.run(query, running.path),
                   let progress = result.progress, progress != last, !Task.isCancelled else { continue }
@@ -187,9 +190,14 @@ final class PhoneLink {
                         let progress = Task {
                             if request.action == "takeover" { await showTaskProgress(request) }
                         }
-                        defer { progress.cancel() }
+                        defer {
+                            progress.cancel()
+                            if board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
+                        }
                         guard let reply = await board.checkpoints.isolated(
                             letter, directories: board.localProjects) else { return }
+                        if board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
+                        store.recordHandoff(request, result: reply.result, started: Date(timeIntervalSince1970: request.issued))
                         if (["keep","wait"].contains(request.action) && reply.result.progress == "Saved") ||
                            reply.result.chat != nil || reply.result.finished == true {
                             board.clearOffer(request)
@@ -246,6 +254,7 @@ final class PhoneLink {
     /// Leaves the work where the phone's app can read it.
     private func share() async {
         var desk = Desk(key: seal.text, work: board.phoneWork, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        desk.handoffDurations = store.handoffDurations()
         desk.inbox = board.inbox
         desk.supportsGroups = true
         desk.isolatedReview = FileManager.default.isExecutableFile(atPath: IsolatedHelper.executable.path) ? true : nil
@@ -302,7 +311,7 @@ final class PhoneLink {
 
     private func send() {
         let now = Date()
-        guard !isSending, now >= retryAfter, let push = phone.next(board.work, now: now, inboxChanged: sentInbox != board.inbox) else { return }
+        guard !isSending, now >= retryAfter, let push = phone.next(board.displayed, now: now, inboxChanged: sentInbox != board.inbox) else { return }
         let sendingInbox = board.inbox
         isSending = true
         save()

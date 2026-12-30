@@ -210,10 +210,10 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     #expect(work.timeLabel(at: desk.now, compact: true) == "~5m")
     desk.pass(90)
     #expect(work.timeLabel(at: desk.now) == "~4m left")
-    #expect(work.timeLabel(at: desk.now + 151) == "<1m left")
-    #expect(work.timeLabel(at: desk.now + 210) == "5:00")
+    #expect(work.timeLabel(at: desk.now + 151) == "~59s left")
+    #expect(work.timeLabel(at: desk.now + 210) == "Estimating…")
     work.isYourTurn = true
-    #expect(work.timeLabel(at: desk.now) == work.elapsed(at: desk.now))
+    #expect(work.timeLabel(at: desk.now).isEmpty)
     #expect(await desk.command().run(["update", "Compile", "--eta-seconds", "0"]).status == 0)
     #expect(try desk.store.find("Compile").estimatedFinish == nil)
     #expect(await desk.command().run(["update", "Compile", "--eta-seconds", "-1"]).status == 1)
@@ -241,9 +241,9 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     let desk = Desk()
     var work = try desk.store.start("Tests", remaining: 4500)
     #expect(work.timeLabel(at: desk.now) == "~1h15m")
-    #expect(work.timeLabel(at: desk.now + 600) == work.elapsed(at: desk.now + 600))
+    #expect(work.timeLabel(at: desk.now + 600).isEmpty)
     work.isCompacting = true
-    #expect(work.timeLabel(at: desk.now) == work.elapsed(at: desk.now))
+    #expect(work.timeLabel(at: desk.now).isEmpty)
     work = try desk.store.ask("Tests", "Proceed?", options: [.init("Yes", "Continue")])
     #expect(work.estimatedFinish == nil)
     desk.pass(120)
@@ -263,4 +263,45 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     desk.pass(31 * 86400)
     let fresh = try desk.store.start("Local fixture", steps: ["Build", "Verify"])
     #expect(fresh.estimatedFinish == nil)
+}
+
+@Test func missingEstimateNeverStartsAStopwatch() throws {
+    let desk = Desk()
+    let work = try desk.store.start("Preview")
+    #expect(work.timeLabel(at: desk.now) == "Estimating…")
+    #expect(work.timeLabel(at: desk.now + 10, compact: true) == "…")
+}
+
+@Test func handoffForecastUsesOnlyConsistentSuccessfulRunsInOneDirection() throws {
+    let desk = Desk()
+    func request(_ provider: String = "claude") -> IsolatedRequest {
+        .init(operation: "takeover", server: UUID(), session: provider + ":example", at: desk.now)
+    }
+    var reply = IsolatedResult(problem: "")
+    reply.problem = nil
+    for i in 0..<5 {
+        let start = desk.now
+        let operation = request()
+        desk.pass(120)
+        reply.finished = i != 0
+        desk.store.recordHandoff(operation, result: reply, started: start)
+        if i < 4 { #expect(desk.store.handoffDurations() == nil) }
+    }
+    let forecasts = desk.store.handoffDurations()
+    let task = request().timedWork(forecasts)
+    #expect(task.timeLabel(at: desk.now) == "~2m left")
+    #expect(task.timeLabel(at: desk.now + 60) == "~1m left")
+    #expect(request("codex").timedWork(forecasts).estimatedFinish == nil)
+    #expect(IsolatedRequest.statusLine("Waiting for Codex · Step 1 · 30s") == "Waiting for Codex · Step 1")
+    #expect(IsolatedRequest.statusLine("Applying changes · 1 of 2") == "Applying changes · 1 of 2")
+    let card = try #require(Card([task], now: desk.now))
+    #expect(card.estimatedFinish == desk.now + 120)
+    #expect(card == Card([task], now: desk.now + 30))
+    let expired = try #require(Card([task], now: desk.now + 120))
+    #expect(expired.estimatedFinish == nil && expired.estimating == true)
+    let seal = Seal()
+    let box = try seal.close(card)
+    #expect(try seal.open(Card.self, from: box) == card)
+    desk.pass(2_592_001)
+    #expect(desk.store.handoffDurations() == nil)
 }
