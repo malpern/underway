@@ -64,6 +64,26 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         retired != true && (!isSuccess || now.timeIntervalSince(updated) < 86400) && (state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400))
     }
 
+    /// Little Herd sends fixed request phrases. Never infer approval from
+    /// a task title, ordinary progress text, or an Underway question.
+    public static func approvalDetail(state: State, line: String, hasQuestion: Bool) -> String? {
+        guard state == .needsYou, !hasQuestion else { return nil }
+        switch line {
+        case "Needs permission in Codex": return "Review in Codex"
+        case "Needs permission": return "Permission requested"
+        case "Has a plan for you to approve": return "Review plan in Claude"
+        default:
+            let prefix = "Asks permission: "
+            guard line.hasPrefix(prefix) else { return nil }
+            let action = line.dropFirst(prefix.count)
+            return action.isEmpty ? "Review in Claude" : String(action)
+        }
+    }
+
+    public var approvalDetail: String? {
+        Self.approvalDetail(state: state, line: line, hasQuestion: question != nil)
+    }
+
     public var isSuccess: Bool {
         state == .done && question == nil && isYourTurn != true && isCompacting != true
     }

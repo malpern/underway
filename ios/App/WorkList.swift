@@ -194,20 +194,59 @@ private struct Row: View {
     let work: Work
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 12) {
-                    Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(work.title).font(.headline)
-                        Text(work.subtitle(at: context.date)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
-                    }
-                    Spacer(minLength: 0)
-                    Text(work.elapsed(at: context.date)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
-                }
-                .accessibilityElement(children: .combine)
-                if work.isRunning, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }
+            if let detail = work.approvalDetail {
+                ApprovalRow(title: work.title, detail: detail, elapsed: work.elapsed(at: context.date))
+            } else {
+                ordinary(at: context.date)
             }
         }
+    }
+
+    private func ordinary(at now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 12) {
+                Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(work.title).font(.headline)
+                    Text(work.subtitle(at: now)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
+                }
+                Spacer(minLength: 0)
+                Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+            }
+            .accessibilityElement(children: .combine)
+            if work.isRunning, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }
+        }
+    }
+}
+
+private struct ApprovalRow: View {
+    let title: String
+    let detail: String
+    let elapsed: String
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                if !textSize.isAccessibilitySize {
+                    HStack(spacing: 10) {
+                        Text(title).font(.headline).lineLimit(1).frame(minWidth: 100, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
+                        ApprovalBadge().fixedSize()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.headline)
+                    ApprovalBadge()
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(detail)
+                Spacer(minLength: 0)
+                Text(elapsed).monospacedDigit().foregroundStyle(.secondary)
+            }.font(.subheadline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 

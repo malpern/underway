@@ -128,7 +128,11 @@ public extension Work {
             (work.place, work.link) = (agent.place, agent.link ?? work.link)
             guard work.state == .working else { return work }
             // Its own steps stay, under what it is stopped on.
-            if agent.state == .needsYou { (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started) }
+            if agent.state == .needsYou {
+                // A past answer stays in Store for the CLI, never on a new request.
+                work.question = nil
+                (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started)
+            }
             work.isYourTurn = agent.isYourTurn
             if work.isSilent(at: now), agent.updated > work.updated { (work.line, work.updated) = (agent.line, agent.updated) }
             return work

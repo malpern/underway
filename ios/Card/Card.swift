@@ -19,15 +19,15 @@ struct UnderwayCard: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) { Face(card: card, isStale: context.isStale).padding(.horizontal, 6).padding(.bottom, 4) }
             } compactLeading: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true).padding(.leading, 1) }
+                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil).padding(.leading, 1) }
             } compactTrailing: {
                 if let card {
                     Text(card.short).font(.system(size: 14, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(card.state == .needsYou || card.state == .stuck ? Tint.amber : .white)
-                        .accessibilityLabel("\(card.title), \(card.short)")
+                        .accessibilityLabel("\(card.title), \(card.approvalDetail == nil ? card.short : ApprovalBadge.title)")
                 }
             } minimal: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.short)") }
+                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.approvalDetail == nil ? card.short : ApprovalBadge.title)") }
             }
             .widgetURL(card?.tap)
             .keylineTint(card?.state == .needsYou ? Tint.amber : nil)
@@ -38,7 +38,7 @@ struct UnderwayCard: Widget {
 extension Card {
     var short: String {
         switch state {
-        case .needsYou: "Asks"
+        case .needsYou: approvalDetail == nil ? "Asks" : "Review"
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where isCompacting == true: "Compacting"
@@ -61,8 +61,16 @@ private struct Face: View {
         if let card {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: card.state == .needsYou ? .top : .center, spacing: 12) {
-                    Mark(state: card.state, steps: card.steps.count, step: card.step, size: 36, isYourTurn: card.isYourTurn == true)
-                    if card.state == .needsYou {
+                    if card.approvalDetail == nil {
+                        Mark(state: card.state, steps: card.steps.count, step: card.step, size: 36, isYourTurn: card.isYourTurn == true)
+                    }
+                    if let detail = card.approvalDetail {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ApprovalBadge()
+                            Text(card.title).font(.headline).lineLimit(1)
+                            Text(detail).font(.subheadline).lineLimit(2).foregroundStyle(.secondary)
+                        }
+                    } else if card.state == .needsYou {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                             Text(card.line).font(.system(size: 17, weight: .semibold)).lineLimit(card.isWaiting ? 2 : 4).minimumScaleFactor(0.85)

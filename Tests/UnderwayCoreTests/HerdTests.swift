@@ -395,3 +395,24 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     linked.place = turn.place
     #expect(Work.together([finish], [turn], now: start + 120) == [turn, linked])
 }
+
+@Test func aNewPermissionNeverReopensAnAnsweredQuestion() throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home, now: { start })
+    let key = "codex:" + UUID().uuidString
+    try store.start("Build", session: key)
+    let asked = try store.ask("Build", "Which?", options: [.init("First", "Continue")])
+    let question = try #require(asked.question)
+    var request = session(key, "waiting")
+    request["needs"] = "Needs permission in Codex"
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [request]), now: start)
+    #expect(Work.together(store.all(), watch.work, now: start).first?.question == question)
+    try store.answer("Build", question: question.id, with: "First")
+    let displayed = Work.together(store.all(), watch.work, now: start)
+    let card = try #require(Card(displayed, now: start))
+    #expect(displayed.first?.question == nil)
+    #expect(card.options.isEmpty && card.question == nil && card.line == "Needs permission in Codex")
+    #expect(try store.find("Build").question?.answer == "First")
+}

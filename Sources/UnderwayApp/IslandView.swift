@@ -138,7 +138,7 @@ private struct Rest: View {
 
     private var label: String {
         switch lead.state {
-        case .needsYou: "Needs you"
+        case .needsYou: lead.approvalDetail == nil ? "Needs you" : "Approval"
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where lead.isCompacting == true: "Compacting…"
@@ -248,18 +248,22 @@ private struct Row: View {
 
     private var line: some View {
         HStack(spacing: 12) {
-            Mark(work: work, size: 30)
+            if work.approvalDetail == nil { Mark(work: work, size: 30) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(work.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(work.subtitle(at: now))
+                Text(work.approvalDetail ?? work.subtitle(at: now))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.white.opacity(work.state == .working ? 0.62 : 0.92))
                     .lineLimit(work.state == .working ? 1 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
-                .foregroundStyle(.white.opacity(0.62)).fixedSize()
+            if work.approvalDetail != nil {
+                ApprovalBadge().fixedSize()
+            } else {
+                Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.62)).fixedSize()
+            }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
@@ -268,7 +272,7 @@ private struct Row: View {
     }
 
     private var spoken: String {
-        switch work.state { case .needsYou: "needs you"; case .stuck: "stuck"; case .done: "done"; case .working: work.isRunning ? "working" : "waiting" }
+        switch work.state { case .needsYou: work.approvalDetail == nil ? "needs you" : ApprovalBadge.title; case .stuck: "stuck"; case .done: "done"; case .working: work.isRunning ? "working" : "waiting" }
     }
 }
 
@@ -467,6 +471,7 @@ struct Mark: View {
     var body: some View {
         Group {
             switch work.state {
+            case .needsYou where work.approvalDetail != nil: badge("shield.fill", Tint.amber)
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)

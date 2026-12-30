@@ -7,10 +7,12 @@ struct Mark: View {
     let step: Int
     let size: CGFloat
     var isYourTurn = false
+    var isApproval = false
 
     var body: some View {
         Group {
             switch state {
+            case .needsYou where isApproval: badge("shield.fill", Tint.amber)
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)

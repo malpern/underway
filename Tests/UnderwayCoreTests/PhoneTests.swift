@@ -462,3 +462,45 @@ private actor SlowMail: Mailbox {
     #expect(try current.find("Reused").state == .working)
     #expect(try current.find("Problem").state == .stuck)
 }
+
+@Test func permissionChangesDoNotWaitBehindOtherWatcherRequests() {
+    var phone = paired()
+    var row = work("Build", .needsYou, line: "Has a question for you", at: start)
+    row.question = nil
+    row.session = "codex:" + UUID().uuidString
+    _ = phone.next([row], now: start)
+    phone.cardToken = "c"
+    row.line = "Needs permission in Codex"
+    guard case .update(_, soon: true) = phone.next([row], now: start + 1) else {
+        Issue.record("Approval waited behind an ordinary question")
+        return
+    }
+    row.line = "Has a question for you"
+    guard case .update(_, soon: true) = phone.next([row], now: start + 2) else {
+        Issue.record("Approval badge lingered")
+        return
+    }
+}
+
+@Test func onlyConfirmedRequestsGetAnApprovalLabel() throws {
+    var row = work("Build", .needsYou, line: "Needs permission in Codex", at: start)
+    #expect(row.approvalDetail == nil)
+    row.question = nil
+    row.link = URL(string: "https://chatgpt.com/codex/tasks/example")
+    for (line, detail) in [("Needs permission in Codex", "Review in Codex"),
+                           ("Asks permission: Reading files", "Reading files"),
+                           ("Has a plan for you to approve", "Review plan in Claude")] {
+        row.line = line
+        #expect(row.approvalDetail == detail)
+        let card = try #require(Card([row], now: start))
+        #expect(card.approvalDetail == detail)
+        #expect(card.tap.flatMap(Card.link(from:)) == row.link)
+        #expect(card.options.isEmpty)
+        #expect(Dismissal(row, at: start) == nil)
+    }
+    row.line = "Has a question for you"
+    #expect(row.approvalDetail == nil)
+    row.line = "Needs permission in Codex"
+    row.state = .working
+    #expect(row.approvalDetail == nil)
+}

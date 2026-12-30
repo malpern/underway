@@ -83,6 +83,10 @@ public struct Card: Codable, Hashable, Sendable {
 
 /// A tap on the card always opens Underway first, which passes it on.
 public extension Card {
+    var approvalDetail: String? {
+        Work.approvalDetail(state: state, line: line, hasQuestion: question != nil)
+    }
+
     /// Nil opens Underway itself: a question is answered there.
     var tap: URL? {
         guard question == nil, let link else { return nil }
@@ -231,7 +235,9 @@ public struct PhoneCard: Codable, Equatable, Sendable {
             return .end
         }
         guard let card, card != sent else { return nil }
-        let soon = inboxChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
+        let approvalChanged = card.approvalDetail != sent?.approvalDetail ||
+            (card.approvalDetail != nil && card.id != sent?.id)
+        let soon = inboxChanged || approvalChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
         guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
         guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
         (left, leftAt) = (max(0, left(at: now) - 1), now)
