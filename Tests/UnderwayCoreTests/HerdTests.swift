@@ -707,6 +707,8 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
         return await handler.isolated(letter, directories: paths, helper: helper)
     }
     let preview = try await send(IsolatedRequest(server: handler.server, session: key, offer: offer, at: start, includeFile: true, taskMode: true))
+    let metadata = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preview?.result)) as? [String: Any]
+    #expect(metadata?["previewExpiresAt"] as? Double == start.timeIntervalSince1970 + 300)
     let reply = try #require(preview)
     #expect(IsolatedRequest(takingOver: reply, selected: [], excluding: [], at: start) == nil)
     #expect(IsolatedRequest(takingOver: reply, selected: [0], excluding: [0, 1, 2], at: start) == nil)

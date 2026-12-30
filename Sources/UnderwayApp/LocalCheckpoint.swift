@@ -138,6 +138,7 @@ extension CheckpointRequests {
                   helper: IsolatedHelper = .installed) async -> IsolatedReply? {
         let now = clock()
         handled = handled.filter { $0.value > now }
+        let previous = tickets
         tickets = tickets.filter { $0.value.expires > now }
         edits = edits.filter { $0.value.expires > now && offers[$0.value.session] == $0.value.offer }
         guard let request = letter.read(IsolatedRequest.self), request.name == letter.name,
@@ -183,6 +184,10 @@ extension CheckpointRequests {
         case "preview":
             guard request.ticket == nil, request.indices.isEmpty, request.scope == nil else { return nil }
         case "takeover":
+            if let id = request.ticket, let earlier = previous[id], earlier.expires <= now,
+               earlier.session == key, earlier.offer == request.offer {
+                return refused("The five-minute review expired. Review the task again.")
+            }
             guard cancelled[request.id] == nil, request.taskMode == true, request.stopped == true,
                   request.includeFile, request.fileKey == nil, let id = request.ticket,
                   let grant = tickets[id], grant.session == key, grant.offer == request.offer,
@@ -222,14 +227,16 @@ extension CheckpointRequests {
         busy = true
         defer { busy = false; running = nil }
         do {
-            let result = try await helper.run(request, path)
+            var result = try await helper.run(request, path)
             if request.action == "preview", let scope = result.scope, let excerpts = result.excerpts {
                 guard expiry > clock(), offers[key] == request.offer, !excerpts.isEmpty else {
                     return refused("The task changed. Request a fresh preview.")
                 }
-                tickets[request.id] = (key, request.offer, scope, excerpts.count, clock() + 300)
+                let deadline = clock() + 300
+                result.previewExpiresAt = deadline.timeIntervalSince1970
+                tickets[request.id] = (key, request.offer, scope, excerpts.count, deadline)
                 if request.taskMode == true, let token = result.taskDigest, let files = result.taskFiles {
-                    grants[request.id] = (token, files.count, clock() + 300)
+                    grants[request.id] = (token, files.count, deadline)
                 }
             }
             if request.action == "continue", request.includeFile, let edit = result.edit,

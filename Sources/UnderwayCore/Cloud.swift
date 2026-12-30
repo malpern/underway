@@ -440,6 +440,7 @@ public struct IsolatedResult: Codable, Sendable {
     public var taskFiles: [String]?
     public var branch: String?
     public var taskSummary: String?
+    public var previewExpiresAt: TimeInterval?
     public var changed: [String]?
     public var finished: Bool?
     public var progress: String?
