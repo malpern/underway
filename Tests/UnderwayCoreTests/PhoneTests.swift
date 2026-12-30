@@ -504,3 +504,50 @@ private actor SlowMail: Mailbox {
     row.state = .working
     #expect(row.approvalDetail == nil)
 }
+
+@Test func theNextWatcherQuestionDoesNotWaitForRoutineNews() {
+    var phone = paired()
+    var first = work("First", .needsYou, line: "Has a question for you", at: start)
+    first.question = nil
+    var second = work("Second", .needsYou, line: "Has a question for you", at: start)
+    second.question = nil
+    _ = phone.next([first, second], now: start)
+    phone.cardToken = "c"
+    guard case .update(let next, soon: true) = phone.next([second], now: start + 1) else {
+        Issue.record("The previous question stayed on the card")
+        return
+    }
+    #expect(next.title == "Second")
+    #expect(phone.next([second], now: start + 2) == nil)
+}
+
+@Test func awaitingAnswerIsReservedForExplicitQuestions() throws {
+    var row = work("Review", .needsYou, at: start)
+    #expect(row.request == .answer)
+    let card = try #require(Card([row], now: start))
+    #expect(card.request == .answer)
+    #expect(card.options == ["A", "B"])
+    #expect(card.tap == nil)
+    row.state = .working
+    row.question?.answer = "A"
+    #expect(row.request == nil)
+    row.question = nil
+    row.isYourTurn = true
+    row.line = "Has a question for you"
+    #expect(row.request == nil)
+    #expect(Card([row], now: start)?.request == nil)
+    row.state = .needsYou
+    row.isYourTurn = nil
+    row.link = URL(string: "https://chatgpt.com/codex/tasks/example")
+    #expect(row.request == .answer)
+    #expect(Dismissal(row, at: start) == nil)
+    let external = try #require(Card([row], now: start))
+    #expect(external.request == .answer && external.options.isEmpty)
+    #expect(external.tap.flatMap(Card.link(from:)) == row.link)
+    row.line = "Needs permission in Codex"
+    #expect(row.request == .approval)
+    row.line = "Has a plan for you to approve"
+    #expect(row.request == .approval)
+    row.line = "Waiting"
+    #expect(row.request == nil)
+}

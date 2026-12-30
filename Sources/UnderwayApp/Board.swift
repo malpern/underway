@@ -66,10 +66,14 @@ final class Board {
     var shown: [Work] { announced.map { id in work.filter { $0.id == id } } ?? work }
 
     /// The work whose question is laid out in full: the one picked, else the one waiting longest.
-    var asking: String? {
-        let open = shown.filter { $0.state == .needsYou && $0.question != nil }
-        return (open.first { $0.id == picked } ?? open.first)?.id
+    private var expandedQuestion: Work? {
+        // Requests sort ahead of grouped completions. Only a question in the
+        // rendered slice can show numbered choices or receive a number key.
+        let open = shown.prefix(Self.most).filter { $0.state == .needsYou && $0.question != nil }
+        return open.first { $0.id == picked } ?? open.first
     }
+
+    var asking: String? { expandedQuestion?.id }
 
     func watch() {
         try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -228,13 +232,13 @@ final class Board {
 
     /// Returns false for a key that means nothing here.
     func press(_ number: Int) -> Bool {
-        guard let asked = work.first(where: { $0.question?.id == keyed && $0.state == .needsYou }),
+        guard isOpen, let keyed, let asked = expandedQuestion, asked.question?.id == keyed,
               let options = asked.question?.options, options.indices.contains(number - 1) else { return false }
         answer(asked, options[number - 1].label)
         return true
     }
 
-    private var nextQuestion: String? { work.first { $0.state == .needsYou }?.question?.id }
+    private var nextQuestion: String? { expandedQuestion?.question?.id }
 
     private func settle(after seconds: Double) {
         settle?.cancel()

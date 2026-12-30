@@ -24,10 +24,10 @@ struct UnderwayCard: Widget {
                 if let card {
                     Text(card.short).font(.system(size: 14, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(card.state == .needsYou || card.state == .stuck ? Tint.amber : .white)
-                        .accessibilityLabel("\(card.title), \(card.approvalDetail == nil ? card.short : ApprovalBadge.title)")
+                        .accessibilityLabel("\(card.title), \(card.request?.rawValue ?? card.short)")
                 }
             } minimal: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.approvalDetail == nil ? card.short : ApprovalBadge.title)") }
+                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.request?.rawValue ?? card.short)") }
             }
             .widgetURL(card?.tap)
             .keylineTint(card?.state == .needsYou ? Tint.amber : nil)
@@ -38,7 +38,8 @@ struct UnderwayCard: Widget {
 extension Card {
     var short: String {
         switch state {
-        case .needsYou: approvalDetail == nil ? "Asks" : "Review"
+        case .needsYou where request == .answer: "Answer"
+        case .needsYou: request == .approval ? "Review" : "Asks"
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where isCompacting == true: "Compacting"
@@ -61,18 +62,24 @@ private struct Face: View {
         if let card {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: card.state == .needsYou ? .top : .center, spacing: 12) {
-                    if card.approvalDetail == nil {
+                    if card.request == nil {
                         Mark(state: card.state, steps: card.steps.count, step: card.step, size: 36, isYourTurn: card.isYourTurn == true)
                     }
                     if let detail = card.approvalDetail {
                         VStack(alignment: .leading, spacing: 4) {
-                            ApprovalBadge()
+                            RequestBadge(request: .approval)
                             Text(card.title).font(.headline).lineLimit(1)
                             Text(detail).font(.subheadline).lineLimit(2).foregroundStyle(.secondary)
                         }
                     } else if card.state == .needsYou {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                                Spacer(minLength: 0)
+                                if card.request == .answer {
+                                    RequestBadge(request: .answer).dynamicTypeSize(...DynamicTypeSize.large).fixedSize()
+                                }
+                            }
                             Text(card.line).font(.system(size: 17, weight: .semibold)).lineLimit(card.isWaiting ? 2 : 4).minimumScaleFactor(0.85)
                         }
                     } else {

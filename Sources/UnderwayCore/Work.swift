@@ -84,6 +84,23 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         Self.approvalDetail(state: state, line: line, hasQuestion: question != nil)
     }
 
+    public enum Request: String, Sendable {
+        case answer = "Awaiting answer"
+        case approval = "Awaiting approval"
+    }
+
+    /// Only explicit questions qualify. Quiet "Your turn" sessions and
+    /// unrelated status text are never requests for an answer.
+    static func request(state: State, line: String, hasQuestion: Bool) -> Request? {
+        guard state == .needsYou else { return nil }
+        if hasQuestion || line == "Has a question for you" { return .answer }
+        return approvalDetail(state: state, line: line, hasQuestion: false) == nil ? nil : .approval
+    }
+
+    public var request: Request? {
+        Self.request(state: state, line: line, hasQuestion: question != nil)
+    }
+
     public var isSuccess: Bool {
         state == .done && question == nil && isYourTurn != true && isCompacting != true
     }

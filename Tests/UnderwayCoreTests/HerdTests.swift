@@ -416,3 +416,45 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(card.options.isEmpty && card.question == nil && card.line == "Needs permission in Codex")
     #expect(try store.find("Build").question?.answer == "First")
 }
+
+@Test func reportedQuestionsClearAsSoonAsWorkResumes() throws {
+    for provider in ["claude", "codex"] {
+        let id = provider + ":" + UUID().uuidString
+        var entry = session(id, "waiting")
+        entry["needs"] = "Has a question for you"
+        var watch = HerdWatch()
+        try watch.hear(answer(mini: [entry]), now: start)
+        let own = reported(.working, session: id)
+        let pending = Work.together([own], watch.work, now: start)
+        #expect(pending.first?.request == .answer)
+        entry["state"] = "active"
+        try watch.hear(answer(mini: [entry]), now: start + 1)
+        let active = Work.together([own], watch.work, now: start + 1)
+        #expect(active.first?.isRunning == true && active.first?.request == nil)
+    }
+}
+
+@MainActor @Test func aQuestionBeyondTheVisibleRowsCannotTakeANumberKey() throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home, now: { start })
+    try store.start("Build")
+    try store.ask("Build", "Which?", options: [.init("Now", "Start")])
+    let requests = (0..<Board.most).map { i in
+        var row = session("codex:" + String(i), "waiting", quiet: 300)
+        row["needs"] = "Has a question for you"
+        return row
+    }
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: requests), now: start)
+    let board = Board(store: store, tell: { _ in })
+    board.see(watch)
+    try #require(board.isOpen)
+    board.toggleByKey()
+    #expect(board.work.count == Board.most + 1)
+    #expect(board.asking == nil)
+    #expect(board.keyed == "")
+    #expect(!board.press(1))
+    #expect(try store.find("Build").question?.answer == nil)
+    board.closeByKey()
+}

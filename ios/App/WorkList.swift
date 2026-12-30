@@ -194,8 +194,17 @@ private struct Row: View {
     let work: Work
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            if let detail = work.approvalDetail {
-                ApprovalRow(title: work.title, detail: detail, elapsed: work.elapsed(at: context.date))
+            if let request = work.request {
+                VStack(alignment: .leading, spacing: 5) {
+                    RequestHeading(title: work.title, request: request)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(work.approvalDetail ?? work.subtitle(at: context.date))
+                        Spacer(minLength: 0)
+                        Text(work.elapsed(at: context.date)).monospacedDigit().foregroundStyle(.secondary)
+                    }.font(.subheadline)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
             } else {
                 ordinary(at: context.date)
             }
@@ -219,34 +228,24 @@ private struct Row: View {
     }
 }
 
-private struct ApprovalRow: View {
+private struct RequestHeading: View {
     let title: String
-    let detail: String
-    let elapsed: String
+    let request: Work.Request
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ViewThatFits(in: .horizontal) {
-                if !textSize.isAccessibilitySize {
-                    HStack(spacing: 10) {
-                        Text(title).font(.headline).lineLimit(1).frame(minWidth: 100, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
-                        ApprovalBadge().fixedSize()
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(.headline)
-                    ApprovalBadge()
+        ViewThatFits(in: .horizontal) {
+            if !textSize.isAccessibilitySize {
+                HStack(spacing: 10) {
+                    Text(title).font(.headline).lineLimit(1).frame(minWidth: 100, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
+                    RequestBadge(request: request).fixedSize()
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(detail)
-                Spacer(minLength: 0)
-                Text(elapsed).monospacedDigit().foregroundStyle(.secondary)
-            }.font(.subheadline)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.headline)
+                RequestBadge(request: request)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -259,9 +258,10 @@ private struct Ask: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Mark(state: .needsYou, steps: 0, step: 0, size: 20)
-                    Text(work.title).font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                if model.sending?.question == question.id {
+                    Text(work.title).font(.headline)
+                } else {
+                    RequestHeading(title: work.title, request: .answer)
                 }
                 Text(question.text).font(.title2.bold()).tracking(-0.3).fixedSize(horizontal: false, vertical: true)
                 if let why = question.why { Text(why).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true) }

@@ -138,7 +138,8 @@ private struct Rest: View {
 
     private var label: String {
         switch lead.state {
-        case .needsYou: lead.approvalDetail == nil ? "Needs you" : "Approval"
+        case .needsYou where lead.request == .answer: "Answer"
+        case .needsYou: lead.request == .approval ? "Approval" : "Needs you"
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where lead.isCompacting == true: "Compacting…"
@@ -248,7 +249,7 @@ private struct Row: View {
 
     private var line: some View {
         HStack(spacing: 12) {
-            if work.approvalDetail == nil { Mark(work: work, size: 30) }
+            if work.request == nil { Mark(work: work, size: 30) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(work.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Text(work.approvalDetail ?? work.subtitle(at: now))
@@ -258,8 +259,8 @@ private struct Row: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if work.approvalDetail != nil {
-                ApprovalBadge().fixedSize()
+            if let request = work.request {
+                RequestBadge(request: request).fixedSize()
             } else {
                 Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.white.opacity(0.62)).fixedSize()
@@ -272,7 +273,7 @@ private struct Row: View {
     }
 
     private var spoken: String {
-        switch work.state { case .needsYou: work.approvalDetail == nil ? "needs you" : ApprovalBadge.title; case .stuck: "stuck"; case .done: "done"; case .working: work.isRunning ? "working" : "waiting" }
+        switch work.state { case .needsYou: work.request?.rawValue ?? "needs you"; case .stuck: "stuck"; case .done: "done"; case .working: work.isRunning ? "working" : "waiting" }
     }
 }
 
@@ -286,18 +287,18 @@ private struct Ask: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Circle().fill(Tint.amber).frame(width: 30, height: 30)
-                    .overlay { Image(systemName: "questionmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.black) }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
-                    Text(question.text).font(.system(size: 15, weight: .semibold)).lineLimit(3)
-                    if let why = question.why {
-                        Text(why).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.78)).lineLimit(4)
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    RequestBadge(request: .answer).fixedSize()
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                Text(question.text).font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                if let why = question.why {
+                    Text(why).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.78)).lineLimit(4)
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
             if let picture = question.picture { Picture(url: picture) }
             VStack(spacing: 6) {

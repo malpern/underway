@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import UnderwayCore
+#endif
 
 // Shared with the iPhone app.
 
@@ -24,10 +27,10 @@ struct Arc: Shape {
 }
 
 /// A status label, never a button. Opening a row does not grant permission.
-struct ApprovalBadge: View {
-    static let title = "Awaiting approval"
+struct RequestBadge: View {
+    let request: Work.Request
     var body: some View {
-        Text(Self.title)
+        Text(request.rawValue)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.black)
             .multilineTextAlignment(.center)
