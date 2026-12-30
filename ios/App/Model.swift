@@ -40,6 +40,12 @@ final class Model {
             var sample = Desk(key: "", work: rows, isHidden: false)
             sample.inbox = Inbox()
             sample.supportsGroups = true
+            if ProcessInfo.processInfo.environment["ISOLATED_PREVIEW"] == "1" {
+                sample.checkpointServer = UUID()
+                sample.isolatedReview = true
+                sample.checkpointOffers = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, UUID()) })
+                reach = .fine
+            }
             receive(sample)
             return
         }
@@ -101,7 +107,19 @@ final class Model {
     }
 
     private func read(_ letter: Letter) {
-        if letter.name == Letter.desk, let desk = letter.read(Desk.self) {
+        if letter.name.hasPrefix("isolatedResult-"), let reply = letter.read(IsolatedReply.self),
+           letter.name == reply.name, let stamp = letter.left, (-5..<900).contains(Date().timeIntervalSince(stamp)) {
+            if let request = isolatedPending, reply.matches(request) {
+                accept(reply)
+            } else if reply.result.answer != nil, let stored = UserDefaults.standard.data(forKey: "isolated.request"),
+                      let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: stored),
+                      reply.matches(prior), prior.action == "continue" {
+                // Restore recent drafts on relaunch, never a preview or authorization.
+                if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
+                    recovered[reply.session] = (stamp, reply)
+                }
+            }
+        } else if letter.name == Letter.desk, let desk = letter.read(Desk.self) {
             let isNew = CardKey.seal?.text != desk.key
             CardKey.keep(desk.key)
             // The phone holds back until it has the key, so say it all now.
@@ -279,7 +297,89 @@ final class Model {
     private var presentedOffer: UUID?
     private var presentedServer: UUID?
 
+    private(set) var isolatedPending: IsolatedRequest?
+    private(set) var isolatedReply: IsolatedReply?
+    private(set) var isolatedMessage: String?
+    private var recovered: [String: (Date, IsolatedReply)] = [:]
+    private var openSession: String?
+    var supportsIsolation: Bool { desk?.isolatedReview == true }
+
+    private func accept(_ reply: IsolatedReply) {
+        isolatedPending = nil
+        if reply.result.answer != nil { recovered[reply.session] = (Date(), reply) }
+        if reply.session == openSession {
+            isolatedReply = reply
+            isolatedMessage = reply.result.problem
+        }
+    }
+
+    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false) {
+        guard let key = row.session, let server = desk?.checkpointServer,
+              let offer = desk?.checkpointOffers?[key], reach == .fine,
+              supportsIsolation, isolatedPending == nil, checkpoint == nil,
+              server == presentedServer, offer == presentedOffer, openSession == key,
+              work.contains(where: { $0.session == key && $0.state == .working &&
+                  $0.question == nil && $0.place == nil && $0.isCompacting != true }) else {
+            isolatedMessage = "The task or Mac changed. Reopen Handoff to check again."
+            return
+        }
+        if let selected {
+            guard let reply = isolatedReply, reply.offer == offer, reply.server == server, reply.session == key,
+                  reply.result.scope != nil, let items = reply.result.excerpts, !selected.isEmpty,
+                  selected.allSatisfy({ items.indices.contains($0) }),
+                  selected.contains(where: { items[$0].hasPrefix("Request\n") }) else { return }
+        }
+        let request = IsolatedRequest(server: server, session: key, offer: offer, at: Date(),
+                                      preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile)
+        isolatedPending = request
+        isolatedReply = nil
+        isolatedMessage = nil
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            let data = selected == nil ?
+                #"{"scope":"test","source":"Claude Max · Sample","destination":"ChatGPT personal · Sample","excerpts":["Request\nConvert kilograms to grams.","Response\nA conversion test failed."]}"# :
+                #"{"answer":"Proposed change: multiply kilograms by 1000."}"#
+            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8)) {
+                accept(IsolatedReply(request, value))
+            }
+            return
+        }
+        #endif
+        if selected != nil {
+            UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: "isolated.request")
+        }
+        Task {
+            do { try await cloud.leave(request.letter()) }
+            catch {
+                if isolatedPending?.id == request.id {
+                    isolatedPending = nil
+                    isolatedMessage = "Couldn’t contact your Mac. Check the connection."
+                }
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(155))
+            if isolatedPending?.id == request.id {
+                isolatedPending = nil
+                isolatedMessage = "The Mac hasn’t confirmed the result. Check before retrying."
+            }
+        }
+    }
+
+    func clearDraft() {
+        presentedServer = desk?.checkpointServer
+        presentedOffer = openSession.flatMap { desk?.checkpointOffers?[$0] }
+        isolatedReply = nil
+        isolatedMessage = nil
+    }
+
     func presentCheckpoint(_ row: Work) {
+        openSession = row.session
+        isolatedMessage = nil
+        isolatedReply = row.session.flatMap { key in
+            guard let (stamp, reply) = recovered[key], Date().timeIntervalSince(stamp) < 900 else { return nil }
+            return reply
+        }
         checkpointMessage = nil
         presentedOffer = row.session.flatMap { desk?.checkpointOffers?[$0] }
         presentedServer = desk?.checkpointServer

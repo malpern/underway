@@ -59,6 +59,7 @@ final class CheckpointRequests {
     private let coordinator: LocalCheckpoint
     private let clock: @Sendable () -> Date
     private var busy = false
+    private var tickets: [UUID: (session: String, offer: UUID, scope: String, count: Int, expires: Date)] = [:]
 
     init(coordinator: LocalCheckpoint = .installed, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.coordinator = coordinator
@@ -89,5 +90,85 @@ final class CheckpointRequests {
         defer { busy = false }
         let result = try? await coordinator.prepare(request.session, directory)
         answer(request, result)
+    }
+}
+
+struct IsolatedHelper: Sendable {
+    let run: @Sendable (IsolatedRequest, String) async throws -> IsolatedResult
+    static let executable = URL(filePath: "/Applications/Little Herd.app/Contents/Resources/Placement/herd-isolated")
+    static let installed = IsolatedHelper { request, path in
+        try await Task.detached(priority: .utility) {
+            let process = Process(), output = Pipe(), input = Pipe()
+            process.executableURL = executable
+            process.currentDirectoryURL = URL(filePath: path, directoryHint: .isDirectory)
+            process.environment = ["HOME": URL.homeDirectory.path, "PATH": "/usr/bin:/bin"]
+            process.standardInput = input
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            let payload = try JSONEncoder().encode(request)
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(115))
+                if process.isRunning { process.terminate() }
+            }
+            defer { timeout.cancel() }
+            try input.fileHandleForWriting.write(contentsOf: payload)
+            try input.fileHandleForWriting.close()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0, data.count <= 256 * 1024 else { throw CocoaError(.fileReadUnknown) }
+            return try JSONDecoder().decode(IsolatedResult.self, from: data)
+        }.value
+    }
+}
+
+extension CheckpointRequests {
+    func isolated(_ letter: Letter, directories: [String: String],
+                  helper: IsolatedHelper = .installed) async -> IsolatedReply? {
+        let now = clock()
+        handled = handled.filter { $0.value > now }
+        tickets = tickets.filter { $0.value.expires > now }
+        guard let request = letter.read(IsolatedRequest.self), request.name == letter.name,
+              request.server == server, let left = letter.left,
+              (-5..<45).contains(now.timeIntervalSince(left)),
+              (-5..<45).contains(now.timeIntervalSince1970 - request.issued),
+              handled[request.id] == nil else { return nil }
+        handled[request.id] = now + 90
+        func refused(_ text: String) -> IsolatedReply { IsolatedReply(request, .init(problem: text)) }
+        let key = request.session
+        guard expiry > now, offers[key] == request.offer, let path = directories[key],
+              path.hasPrefix("/"), mapping[key]?.hasPrefix(path + "\0") == true else {
+            return refused("The Mac or task changed. Review again.")
+        }
+        guard !busy else { return refused("Another handoff is in progress.") }
+        switch request.action {
+        case "preview":
+            guard request.ticket == nil, request.indices.isEmpty, request.scope == nil else { return nil }
+        case "continue":
+            guard let id = request.ticket, let grant = tickets[id], grant.session == key,
+                  grant.offer == request.offer, grant.scope == request.scope,
+                  !request.indices.isEmpty, request.indices == Array(Set(request.indices)).sorted(),
+                  request.indices.allSatisfy({ 0..<(grant.count) ~= $0 }) else {
+                return refused("This preview expired. Review again.")
+            }
+            tickets = tickets.filter { $0.value.session != key }
+            offers[key] = UUID()
+        default: return nil
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await helper.run(request, path)
+            if request.action == "preview", let scope = result.scope, let excerpts = result.excerpts {
+                guard expiry > clock(), offers[key] == request.offer, !excerpts.isEmpty else {
+                    return refused("The task changed. Request a fresh preview.")
+                }
+                tickets[request.id] = (key, request.offer, scope, excerpts.count, clock() + 300)
+            }
+            return IsolatedReply(request, result)
+        } catch {
+            return refused("The Mac couldn’t confirm the handoff. Check Little Herd before retrying.")
+        }
     }
 }

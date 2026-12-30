@@ -13,6 +13,7 @@ public struct Desk: Codable, Equatable, Sendable {
     public var inbox: Inbox?
     public var supportsGroups: Bool?
     public var checkpointServer: UUID?
+    public var isolatedReview: Bool?
     public var checkpointReplies: [CheckpointReply]?
     public var checkpointOffers: [String: UUID]?
     public var modeServer: UUID?
@@ -237,5 +238,64 @@ public struct CheckpointReply: Codable, Equatable, Sendable {
         self.request = request.id
         self.session = request.session
         self.summary = summary?.shared == false ? summary : nil
+    }
+}
+
+/// Preview and approval travel separately from Desk, card data and ordinary checkpoints.
+public struct IsolatedRequest: Codable, Sendable {
+    public let id: UUID
+    public let server: UUID
+    public let session: String
+    public let offer: UUID
+    public let issued: TimeInterval
+    public let action: String
+    public let scope: String?
+    public let ticket: UUID?
+    public let indices: [Int]
+    public let includeFile: Bool
+
+    public init(server: UUID, session: String, offer: UUID, at: Date,
+                preview: IsolatedReply? = nil, indices: [Int] = [], includeFile: Bool = false) {
+        self.id = UUID()
+        self.server = server
+        self.session = session
+        self.offer = offer
+        self.issued = at.timeIntervalSince1970
+        self.action = preview == nil ? "preview" : "continue"
+        self.scope = preview?.result.scope
+        self.ticket = preview?.id
+        self.indices = indices
+        self.includeFile = includeFile
+    }
+
+    public var name: String { "isolated-" + id.uuidString }
+    public func letter() throws -> Letter { Letter(name, try JSONEncoder().encode(self)) }
+}
+
+public struct IsolatedResult: Codable, Sendable {
+    public var source: String?
+    public var destination: String?
+    public var scope: String?
+    public var excerpts: [String]?
+    public var project: String?
+    public var answer: String?
+    public var problem: String?
+    public init(problem: String) { self.problem = problem }
+}
+
+public struct IsolatedReply: Codable, Sendable {
+    public let id: UUID
+    public let server: UUID
+    public let session: String
+    public let offer: UUID
+    public let result: IsolatedResult
+    public init(_ request: IsolatedRequest, _ result: IsolatedResult) {
+        (id, server, session, offer) = (request.id, request.server, request.session, request.offer)
+        self.result = result
+    }
+    public var name: String { "isolatedResult-" + id.uuidString }
+    public func letter() throws -> Letter { Letter(name, try JSONEncoder().encode(self)) }
+    public func matches(_ request: IsolatedRequest) -> Bool {
+        id == request.id && server == request.server && session == request.session && offer == request.offer
     }
 }

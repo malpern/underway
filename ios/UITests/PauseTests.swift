@@ -32,3 +32,37 @@ final class PauseTests: XCTestCase {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testIsolatedPreviewRequiresAnExplicitRequest() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["UNDERWAY_PAUSE_PREVIEW"] = "1"
+        app.launchEnvironment["ISOLATED_PREVIEW"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        let group = app.buttons["paused-group"]
+        XCTAssertTrue(group.waitForExistence(timeout: 15))
+        group.tap()
+        app.buttons["Handoff"].firstMatch.tap()
+        app.buttons["Review handoff"].tap()
+        let request = app.switches["excerpt-0"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 5))
+        let proceed = app.buttons["Continue in Codex"]
+        XCTAssertFalse(proceed.isEnabled)
+        request.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if !proceed.isHittable { app.swipeUp() }
+        XCTAssertTrue(proceed.isEnabled)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.lifetime = .keepAlways
+        add(capture)
+        proceed.tap()
+        XCTAssertTrue(app.staticTexts["Proposed change: multiply kilograms by 1000."].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}
