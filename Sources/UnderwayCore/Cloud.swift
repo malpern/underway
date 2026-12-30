@@ -12,6 +12,9 @@ public struct Desk: Codable, Equatable, Sendable {
     /// Missing on Macs that only support dismissing blocked alerts.
     public var inbox: Inbox?
     public var supportsGroups: Bool?
+    public var checkpointServer: UUID?
+    public var checkpointReplies: [CheckpointReply]?
+    public var checkpointOffers: [String: UUID]?
     public var modeServer: UUID?
     public var modeReply: ModeReply?
     public var prompts: [String: Date]?
@@ -63,11 +66,12 @@ public struct Letter: Sendable {
     public var change: Dismissal? { name.hasPrefix("inbox-") ? read(Dismissal.self) : nil }
 
     public static func batch(_ changes: [Dismissal]) throws -> Letter {
-        Letter("completed-" + UUID().uuidString, try JSONEncoder().encode(changes))
+        Letter((changes.allSatisfy(\.isPause) ? "paused-" : "completed-") + UUID().uuidString, try JSONEncoder().encode(changes))
     }
     public var batch: [Dismissal]? {
-        guard name.hasPrefix("completed-"), let changes = read([Dismissal].self),
-              changes.allSatisfy({ $0.finished != nil }) else { return nil }
+        guard let changes = read([Dismissal].self), !changes.isEmpty else { return nil }
+        if name.hasPrefix("paused-") { return changes.allSatisfy(\.isPause) ? changes : nil }
+        guard name.hasPrefix("completed-"), changes.allSatisfy({ $0.finished != nil }) else { return nil }
         return changes
     }
 
@@ -198,5 +202,40 @@ public actor Cloud: Mailbox {
     public func remove(_ names: [String]) async throws {
         guard !names.isEmpty else { return }
         _ = try await database.modifyRecords(saving: [], deleting: names.map { .init(recordName: $0, zoneID: zone.zoneID) })
+    }
+}
+
+/// This requests a local checkpoint only. It grants no provider access.
+public struct CheckpointRequest: Codable, Sendable {
+    public let id: UUID
+    public let server: UUID
+    public let session: String
+    public let date: Date
+    public let offer: UUID
+    public init(server: UUID, session: String, date: Date, offer: UUID) {
+        self.offer = offer
+        id = UUID()
+        self.server = server
+        self.session = session
+        self.date = date
+    }
+    public var name: String { "checkpoint-" + id.uuidString }
+    public func letter() throws -> Letter { Letter(name, try JSONEncoder().encode(self)) }
+}
+
+public struct CheckpointSummary: Codable, Equatable, Sendable {
+    public let changes: Int
+    public let excluded: Int
+    public let shared: Bool
+}
+
+public struct CheckpointReply: Codable, Equatable, Sendable {
+    public let request: UUID
+    public let session: String
+    public let summary: CheckpointSummary?
+    public init(_ request: CheckpointRequest, summary: CheckpointSummary?) {
+        self.request = request.id
+        self.session = request.session
+        self.summary = summary?.shared == false ? summary : nil
     }
 }

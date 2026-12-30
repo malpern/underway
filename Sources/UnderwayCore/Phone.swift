@@ -45,6 +45,7 @@ public struct Card: Codable, Hashable, Sendable {
     public var recommended: String?
     /// Nothing runs any more, and the newest of it waits for the person's next message.
     public var isYourTurn: Bool?
+    public var isPaused: Bool?
     public var isCompacting: Bool?
     /// Opens its conversation on the phone.
     public var link: URL?
@@ -54,7 +55,7 @@ public struct Card: Codable, Hashable, Sendable {
     public init?(_ all: [Work], now: Date) {
         var live = all.filter { $0.isVisible(at: now) && ($0.state != .working || $0.isCompacting == true || now.timeIntervalSince($0.updated) < Self.forgotten) }
         let isBusy = live.contains { $0.state != .done && $0.isYourTurn != true }
-        live.removeAll { isBusy && $0.grouped(at: now) }
+        live.removeAll { isBusy && ($0.grouped(at: now) || $0.isPaused) }
         guard let lead = live.first else { return nil }
         // Apple allows four kilobytes in all, sealed.
         func cut(_ text: String, _ most: Int) -> String { text.count > most ? text.prefix(most - 1) + "…" : text }
@@ -69,6 +70,7 @@ public struct Card: Codable, Hashable, Sendable {
         // Said as "more running", so only what runs is counted.
         others = live.filter { $0.isRunning && $0.id != lead.id }.count
         isYourTurn = lead.isYourTurn
+        isPaused = lead.isPaused ? true : nil
         isCompacting = lead.isCompacting
         link = lead.link
         isAllDone = !isBusy
@@ -241,7 +243,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         guard let card, card != sent else { return nil }
         let requestChanged = card.request != sent?.request || card.approvalDetail != sent?.approvalDetail ||
             (card.request != nil && card.id != sent?.id)
-        let soon = inboxChanged || requestChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
+        let soon = card.isPaused != sent?.isPaused || inboxChanged || requestChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
         guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
         guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
         (left, leftAt) = (max(0, left(at: now) - 1), now)

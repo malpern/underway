@@ -8,6 +8,7 @@ struct Mark: View {
     let size: CGFloat
     var isYourTurn = false
     var isApproval = false
+    var isPaused = false
 
     var body: some View {
         Group {
@@ -16,6 +17,7 @@ struct Mark: View {
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)
+            case .working where isPaused: badge("pause.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working where isYourTurn: badge("bubble.left.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working: ring
             }

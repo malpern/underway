@@ -118,6 +118,16 @@ final class PhoneLink {
                     await permissions.handle(letter, local: board.localCodex)
                     consumed.append(letter.name)
                 }
+                // A local scan must not hold up a permission or answer. The
+                // checkpoint handler admits only one running process.
+                for letter in letters where letter.name.hasPrefix("checkpoint-") {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        await board.checkpoints.handle(letter, directories: board.localProjects)
+                        await share()
+                    }
+                    consumed.append(letter.name)
+                }
                 for (name, block) in pendingDismissals {
                     do {
                         try store.dismiss(block)
@@ -156,6 +166,9 @@ final class PhoneLink {
         var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
         desk.supportsGroups = true
+        desk.checkpointServer = board.checkpoints.server
+        desk.checkpointReplies = board.checkpoints.replies
+        desk.checkpointOffers = board.checkpoints.offers.filter { board.localProjects[$0.key] != nil }
         desk.modeServer = permissions.server
         desk.modeReply = permissions.reply
         desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }

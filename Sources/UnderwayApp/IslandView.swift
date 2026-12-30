@@ -143,6 +143,7 @@ private struct Rest: View {
         case .stuck: "Stuck"
         case .done: "Done"
         case .working where lead.isCompacting == true: "Compacting…"
+        case .working where lead.isPaused: "Paused"
         case .working where !lead.isRunning: "Your turn"
         case .working where others > 0: "\(others + 1) running"
         case .working where !lead.steps.isEmpty: "\(min(lead.step + 1, lead.steps.count)) of \(lead.steps.count)"
@@ -158,11 +159,15 @@ private struct Expanded: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let completed = board.shown.filter { $0.grouped(at: context.date) }.sorted { $0.updated > $1.updated }
-            let shown = board.shown.filter { !$0.grouped(at: context.date) }
+            let paused = board.shown.filter { $0.groupedPause(at: context.date) }
+            let shown = board.shown.filter { !$0.grouped(at: context.date) && !$0.groupedPause(at: context.date) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown.prefix(Board.most)) { work in
                     Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
+                            if let session = work.session, board.localProjects[session] != nil {
+                                Button("Handoff…") { board.prepareCheckpoint(session) }
+                            }
                             if work.state != .needsYou {
                                 Button(work.block == nil ? "Dismiss" : "Dismiss alert") { board.hideThread(work) }
                                 Divider()
@@ -172,6 +177,32 @@ private struct Expanded: View {
                         // One piece while it moves, even when its mark or line changes on the way.
                         .geometryGroup()
                         .transition(.opacity)
+                }
+                if let latest = paused.first {
+                    Menu {
+                        ForEach(paused) { item in
+                            Menu(item.title + " — " + item.pauseDetail(at: context.date)) {
+                                if let session = item.session, board.localProjects[session] != nil {
+                                    Button("Handoff…") { board.prepareCheckpoint(session) }
+                                }
+                                Button("Open conversation") { board.open(item) }.disabled(board.door(item) == nil)
+                                Button("Dismiss") { board.hideThread(item) }
+                            }
+                        }
+                        Divider()
+                        Button(paused.count == 1 ? "Dismiss" : "Dismiss all \(paused.count)") { board.clearPaused(paused) }
+                    } label: {
+                        HStack {
+                            Image(systemName: "pause.circle").foregroundStyle(.secondary)
+                            Text("Paused · \(paused.count)").fontWeight(.semibold)
+                            Spacer()
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .padding(.top, 9)
+                    Text(Work.pauseSummary(paused, at: context.date) ?? latest.pauseDetail(at: context.date))
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        .padding(.bottom, 9)
                 }
                 if let latest = completed.first {
                     Menu {
@@ -195,11 +226,11 @@ private struct Expanded: View {
                 }
                 if let undo = board.undo {
                     HStack {
-                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) completed tasks").lineLimit(1)
+                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) tasks").lineLimit(1)
                         Spacer()
                         Button("Undo") { board.restore(undo) }
                     }.font(.system(size: 13)).padding(.vertical, 8)
-                } else if shown.isEmpty && completed.isEmpty && !board.recent.isEmpty {
+                } else if shown.isEmpty && paused.isEmpty && completed.isEmpty && !board.recent.isEmpty {
                     Menu("Recently Dismissed") {
                         ForEach(board.recent) { change in
                             Button("Restore “\(change.title)”") { board.restore(change) }
@@ -476,6 +507,7 @@ struct Mark: View {
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)
+            case .working where work.isPaused: badge("pause.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working where !work.isRunning: badge("bubble.left.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working: Ring(count: max(1, work.steps.count), current: work.steps.isEmpty ? 0 : work.step, isOpenEnded: work.steps.isEmpty)
             }

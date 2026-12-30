@@ -2,7 +2,9 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var handoff: Work?
     @State private var permissions: Work?
+    @State private var pausedExpanded = false
     @State private var expanded = false
     @State private var showingRecent = false
     @State private var isCheckingStatus = false
@@ -20,7 +22,39 @@ struct WorkList: View {
                         Text("Little Herd isn’t answering on your Mac, so some tasks may be missing.").font(.subheadline).foregroundStyle(.secondary)
                     }
                     let completed = model.completed
-                    rows(model.work.filter { !completed.contains($0) })
+                    let paused = model.paused
+                    rows(model.work.filter { !completed.contains($0) && !paused.contains($0) })
+                    if let latest = paused.first {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { pausedExpanded.toggle() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "pause.circle").foregroundStyle(.secondary).font(.title2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Paused · \(paused.count)").font(.headline)
+                                    if !pausedExpanded {
+                                        TimelineView(.periodic(from: .now, by: 60)) { tick in
+                                            Text(Work.pauseSummary(paused, at: tick.date) ?? latest.pauseDetail(at: tick.date))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: pausedExpanded ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
+                            }.frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(Opens())
+                        .accessibilityIdentifier("paused-group")
+                        .accessibilityValue(pausedExpanded ? "Expanded" : "Collapsed")
+                        .swipeActions(edge: .trailing) {
+                            if model.supportsGroups {
+                                Button(paused.count == 1 ? "Dismiss" : "Dismiss all \(paused.count)", systemImage: "xmark") {
+                                    model.clearPaused(paused)
+                                }.tint(.gray)
+                            }
+                        }
+                        if pausedExpanded { rows(paused) }
+                    }
                     if let latest = completed.first {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() }
@@ -75,7 +109,7 @@ struct WorkList: View {
             .safeAreaInset(edge: .bottom) {
                 if let undo = model.undo {
                     HStack {
-                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) completed tasks").lineLimit(1)
+                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) tasks").lineLimit(1)
                         Spacer()
                         Button("Undo") { model.restore(undo) }.fontWeight(.semibold).frame(minHeight: 44)
                     }
@@ -90,6 +124,30 @@ struct WorkList: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
         .alert(model.note?.title ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) {} message: { Text(model.note?.text ?? "") }
         .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
+        .sheet(item: $handoff) { row in
+            NavigationStack {
+                List {
+                    Section {
+                        Text(row.title).font(.headline)
+                        Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                    }
+                    Section("Local recovery") {
+                        Text("Save the branch, commit and names of changed files on your Mac. Your conversation stays where it is.")
+                        Text("Switching providers is unavailable until the accounts and editing permissions can be verified.")
+                            .foregroundStyle(.secondary)
+                        if let pending = model.checkpoint {
+                            Text(pending.session == row.session ? "Waiting for the Mac…" : "Another checkpoint is in progress.")
+                        } else if let message = model.checkpointMessage {
+                            Text(message)
+                        } else {
+                            Button("Prepare checkpoint on Mac") { model.prepare(row) }
+                        }
+                    }
+                }
+                .navigationTitle("Handoff")
+                .toolbar { Button("Done") { handoff = nil } }
+            }
+        }
         .sheet(item: $permissions) { row in
             PermissionSheet(model: model, row: row)
         }
@@ -126,6 +184,16 @@ struct WorkList: View {
         .task(id: phase == .active) { if phase == .active { await model.follow() } }
     }
 
+    private func canPrepare(_ row: Work) -> Bool {
+        row.state == .working && row.provider != nil && row.place == nil && row.isCompacting != true &&
+            row.question == nil && model.checkpoint == nil
+    }
+
+    private func showHandoff(_ row: Work) {
+        model.presentCheckpoint(row)
+        handoff = row
+    }
+
     private func rows(_ items: [Work]) -> some View {
         ForEach(items) { work in
             Group {
@@ -138,6 +206,12 @@ struct WorkList: View {
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAction { model.open(work) }
                             .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
+                        if work.isPaused && canPrepare(work) {
+                            Button("Handoff") { showHandoff(work) }
+                                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                .buttonStyle(.borderless).tint(.white.opacity(0.85))
+                                .padding(.leading, 8)
+                        }
                         if work.block != nil {
                             Button { model.dismiss(work) } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -151,7 +225,20 @@ struct WorkList: View {
                     }
                 }
             }
+            .accessibilityActions {
+                if canPrepare(work) {
+                    Button("Handoff") { showHandoff(work) }
+                }
+            }
+            .contextMenu {
+                if canPrepare(work) {
+                    Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }
+                }
+            }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if canPrepare(work) {
+                    Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }.tint(.gray)
+                }
                 if work.provider != nil {
                     Button("Permissions", systemImage: "shield") {
                         model.checkMode(work)
@@ -214,13 +301,15 @@ private struct Row: View {
     private func ordinary(at now: Date) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 12) {
-                Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning)
+                Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning, isPaused: work.isPaused)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(work.title).font(.headline)
                     Text(work.subtitle(at: now)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
                 }
                 Spacer(minLength: 0)
-                Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+                if !work.isPaused {
+                    Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+                }
             }
             .accessibilityElement(children: .combine)
             if work.isRunning, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }

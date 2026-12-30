@@ -26,7 +26,10 @@ struct Herd: Decodable, Sendable {
         /// When the person last asked it for something.
         var askedAt: Date?
         /// What claude.ai calls it. Since 0.1.109.
+        var workingDirectory: String?
         var remoteID: String?
+        var pauseReason: String?
+        var pauseReset: Date?
     }
     var machines: [Machine]
 
@@ -53,6 +56,7 @@ public struct HerdWatch: Sendable {
     public private(set) var work: [Work] = []
     /// It should answer and doesn't. Said, because an empty list would look like nobody is working.
     public private(set) var isLost = false
+    public private(set) var localDirectories: [String: String] = [:]
     private var hasHeard = false
     /// Since when it hasn't answered.
     private var silent: Date?
@@ -63,6 +67,18 @@ public struct HerdWatch: Sendable {
 
     public mutating func hear(_ data: Data, now: Date) throws {
         let live = try Herd(data).machines.filter { $0.state == "live" }
+        localDirectories = [:]
+        let counts = Dictionary(grouping: live.flatMap(\.sessions), by: \.id)
+        for machine in live where machine.isWatcher {
+            for session in machine.sessions where session.needs == nil && ["active", "waiting"].contains(session.state) {
+                guard counts[session.id]?.count == 1, let path = session.workingDirectory,
+                      path.hasPrefix("/"), !path.contains("\0"),
+                      ["claude", "codex"].contains(session.provider),
+                      session.id.hasPrefix(session.provider + ":"),
+                      UUID(uuidString: String(session.id.dropFirst(session.provider.count + 1))) != nil else { continue }
+                localDirectories[session.id] = path
+            }
+        }
         prompts = Dictionary(live.flatMap(\.sessions).compactMap { session in
             session.askedAt.map { (session.id, $0) }
         }, uniquingKeysWith: max)
@@ -74,7 +90,10 @@ public struct HerdWatch: Sendable {
             for session in machine.sessions {
                 let isRunning = session.state == "active"
                 let needs = session.state == "waiting" ? session.needs : nil
-                guard isRunning || needs != nil || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { continue }
+                let paused = session.state == "waiting" && needs == nil &&
+                    (session.pauseReason == "usage" || session.pauseReason == "context") &&
+                    (session.askedAt ?? .distantPast) <= session.updatedAt
+                guard paused || isRunning || needs != nil || (session.state == "waiting" && now.timeIntervalSince(session.updatedAt) < Self.turn) else { continue }
                 // One conversation can be in two files, or on two machines after a move. The one still going is the real one.
                 if let other = found[session.id], (other.isYourTurn == true ? 0 : 1, other.updated) >= (isRunning || needs != nil ? 1 : 0, session.updatedAt) { continue }
                 let began = needs != nil ? session.updatedAt : isRunning ? session.askedAt ?? turns[session.id]?.began ?? (hasHeard ? now : session.updatedAt) : session.updatedAt
@@ -84,6 +103,10 @@ public struct HerdWatch: Sendable {
                 work.link = session.remoteID.flatMap(Work.claude)
                 work.place = machine.isWatcher ? nil : machine.shortName.prefix(1).uppercased() + machine.shortName.dropFirst()
                 work.isYourTurn = isRunning || needs != nil ? nil : true
+                if paused {
+                    work.pauseReason = session.pauseReason
+                    work.pauseReset = session.pauseReset
+                }
                 found[session.id] = work
             }
         }
@@ -103,6 +126,7 @@ public struct HerdWatch: Sendable {
 
     /// No answer, or one that makes no sense.
     public mutating func miss(now: Date) {
+        localDirectories = [:]
         silent = silent ?? now
         guard let silent, now.timeIntervalSince(silent) >= Self.patience else { return }
         (work, prompts, isLost) = ([], [:], true)
@@ -132,6 +156,14 @@ public extension Work {
                 // A past answer stays in Store for the CLI, never on a new request.
                 work.question = nil
                 (work.state, work.line, work.started) = (.needsYou, agent.line, agent.started)
+            }
+            if agent.isPaused {
+                guard work.updated <= agent.updated, work.question?.answer != nil || work.question == nil else { return work }
+                work.question = nil
+                work.pauseReason = agent.pauseReason
+                work.pauseReset = agent.pauseReset
+                work.updated = agent.updated
+                work.agent = agent.agent
             }
             work.isYourTurn = agent.isYourTurn
             if work.isSilent(at: now), agent.updated > work.updated { (work.line, work.updated) = (agent.line, agent.updated) }
