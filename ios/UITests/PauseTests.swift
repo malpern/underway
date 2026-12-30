@@ -120,3 +120,51 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testOneTaskConsentAcrossFiles() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "TASK_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        app.launch()
+        defer { app.terminate() }
+        let group = app.buttons["paused-group"]
+        XCTAssertTrue(group.waitForExistence(timeout: 15))
+        group.tap()
+        app.buttons["Handoff"].firstMatch.tap()
+        app.buttons["Review entire task"].tap()
+        let files = app.descendants(matching: .any)["task-files"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        files.tap()
+        func toggle(_ id: String) {
+            let control = app.switches[id].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+            if !control.isHittable { app.swipeUp() }
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        toggle("task-file-2")
+        app.navigationBars.buttons.firstMatch.tap()
+        toggle("task-excerpt-0")
+        let proceed = app.buttons["task-continue"]
+        if !proceed.isHittable { app.swipeUp() }
+        XCTAssertFalse(proceed.isEnabled)
+        toggle("task-stopped")
+        XCTAssertTrue(proceed.isEnabled)
+        proceed.tap()
+        app.alerts.buttons["Cancel"].tap()
+        proceed.tap()
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.lifetime = .keepAlways
+        add(capture)
+        app.alerts.buttons["Hand off task"].tap()
+        XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}

@@ -15,6 +15,7 @@ public struct Desk: Codable, Equatable, Sendable {
     public var supportsGroups: Bool?
     public var checkpointServer: UUID?
     public var isolatedReview: Bool?
+    public var taskHandoff: Bool?
     public var checkpointReplies: [CheckpointReply]?
     public var checkpointOffers: [String: UUID]?
     public var modeServer: UUID?
@@ -258,10 +259,58 @@ public struct IsolatedRequest: Codable, Sendable {
     public let editDigest: String?
     public let projectKey: String?
     public let fileKey: String?
+    public let taskMode: Bool?
+    public let excluded: [Int]?
+
+    public init?(takingOver preview: IsolatedReply, selected: [Int], excluding: [Int], at: Date) {
+        let data = preview.result
+        guard let files = data.taskFiles, let excerpts = data.excerpts, data.scope != nil,
+              excluding.count < files.count, selected == Array(Set(selected)).sorted(),
+              excluding == Array(Set(excluding)).sorted(),
+              excluding.allSatisfy(files.indices.contains), selected.allSatisfy(excerpts.indices.contains),
+              selected.contains(where: { excerpts[$0].hasPrefix("Request\n") }) else { return nil }
+        id = UUID()
+        server = preview.server
+        session = preview.session
+        offer = preview.offer
+        issued = at.timeIntervalSince1970
+        action = "takeover"
+        ticket = preview.id
+        indices = selected
+        excluded = excluding
+        scope = data.scope
+        stopped = true
+        includeFile = true
+        taskMode = true
+        editDigest = data.taskDigest
+        projectKey = data.projectKey
+        fileKey = nil
+    }
+
+    public init(controlFor task: IsolatedRequest, cancel: Bool, at: Date) {
+        id = UUID()
+        server = task.server
+        session = task.session
+        offer = task.offer
+        issued = at.timeIntervalSince1970
+        action = cancel ? "cancel" : "progress"
+        ticket = task.id
+        indices = []
+        excluded = nil
+        scope = nil
+        stopped = nil
+        includeFile = false
+        taskMode = nil
+        editDigest = nil
+        projectKey = nil
+        fileKey = nil
+    }
 
     /// A separate, single-use grant. Never send a path or file bytes back to the Mac.
     public init?(confirmingStopFor draft: IsolatedReply, at: Date) {
         guard let edit = draft.result.edit, draft.result.answer != nil else { return nil }
+        taskMode = nil
+        excluded = nil
         id = UUID()
         server = draft.server
         session = draft.session
@@ -279,7 +328,9 @@ public struct IsolatedRequest: Codable, Sendable {
     }
 
     public init(server: UUID, session: String, offer: UUID, at: Date,
-                preview: IsolatedReply? = nil, indices: [Int] = [], includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil) {
+                preview: IsolatedReply? = nil, indices: [Int] = [], includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil, taskMode: Bool = false) {
+        self.taskMode = taskMode ? true : nil
+        excluded = nil
         self.id = UUID()
         self.server = server
         self.session = session
@@ -327,6 +378,18 @@ public struct IsolatedResult: Codable, Sendable {
     public var fileKey: String?
     public var projectKey: String?
     public var applied: String?
+    public var taskFiles: [String]?
+    public var branch: String?
+    public var taskSummary: String?
+    public var changed: [String]?
+    public var finished: Bool?
+    public var progress: String?
+    public var taskDigest: String? {
+        guard let taskFiles, let excerpts, let scope, let project, let branch, let source, let destination else { return nil }
+        let data = [[scope, project, branch, source, destination, projectKey ?? ""], excerpts, taskFiles]
+        guard let bytes = try? JSONEncoder().encode(data) else { return nil }
+        return Data(SHA256.hash(data: bytes)).base64EncodedString()
+    }
     public var problem: String?
     public init(problem: String) { self.problem = problem }
 }
