@@ -190,7 +190,7 @@ struct WorkList: View {
     }
 
     private func showHandoff(_ row: Work) {
-        model.resetCheckpointMessage()
+        model.presentCheckpoint(row)
         handoff = row
     }
 
@@ -207,7 +207,10 @@ struct WorkList: View {
                             .accessibilityAction { model.open(work) }
                             .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
                         if work.isPaused && canPrepare(work) {
-                            Button("Handoff") { showHandoff(work) }.buttonStyle(.borderless)
+                            Button("Handoff") { showHandoff(work) }
+                                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                                .buttonStyle(.borderless).tint(.white.opacity(0.85))
+                                .padding(.leading, 8)
                         }
                         if work.block != nil {
                             Button { model.dismiss(work) } label: {
@@ -298,13 +301,15 @@ private struct Row: View {
     private func ordinary(at now: Date) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 12) {
-                Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning)
+                Mark(state: work.state, steps: work.steps.count, step: work.step, size: 36, isYourTurn: !work.isRunning, isPaused: work.isPaused)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(work.title).font(.headline)
                     Text(work.subtitle(at: now)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
                 }
                 Spacer(minLength: 0)
-                Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+                if !work.isPaused {
+                    Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+                }
             }
             .accessibilityElement(children: .combine)
             if work.isRunning, !work.steps.isEmpty { StepBar(steps: work.steps, step: work.step) }

@@ -114,12 +114,18 @@ final class PhoneLink {
                     try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
                 }
-                for letter in letters where letter.name.hasPrefix("checkpoint-") {
-                    await board.checkpoints.handle(letter, directories: board.localProjects)
-                    consumed.append(letter.name)
-                }
                 for letter in letters where letter.name.hasPrefix("mode-") {
                     await permissions.handle(letter, local: board.localCodex)
+                    consumed.append(letter.name)
+                }
+                // A local scan must not hold up a permission or answer. The
+                // checkpoint handler admits only one running process.
+                for letter in letters where letter.name.hasPrefix("checkpoint-") {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        await board.checkpoints.handle(letter, directories: board.localProjects)
+                        await share()
+                    }
                     consumed.append(letter.name)
                 }
                 for (name, block) in pendingDismissals {

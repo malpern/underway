@@ -556,7 +556,8 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     var retry = try repeated.letter()
     retry.left = start
     await handler.handle(retry, directories: directories)
-    #expect(handler.replies.last?.summary?.changes == 2)
+    #expect(handler.replies.last?.summary == nil)
+    #expect(handler.offers["codex:x"] != offer)
     handler.refresh(directories, prompts: ["codex:x": start])
     let stale = CheckpointRequest(server: handler.server, session: "codex:x", date: start, offer: offer)
     var late = try stale.letter()

@@ -507,6 +507,7 @@ struct Mark: View {
             case .needsYou: badge("questionmark", Tint.amber)
             case .stuck: badge("exclamationmark", Tint.amber)
             case .done: badge("checkmark", Tint.green)
+            case .working where work.isPaused: badge("pause.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working where !work.isRunning: badge("bubble.left.fill", .white.opacity(0.24), .white.opacity(0.9))
             case .working: Ring(count: max(1, work.steps.count), current: work.steps.isEmpty ? 0 : work.step, isOpenEnded: work.steps.isEmpty)
             }

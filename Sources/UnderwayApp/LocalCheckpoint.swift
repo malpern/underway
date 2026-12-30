@@ -38,7 +38,6 @@ final class CheckpointRequests {
     private(set) var offers: [String: UUID] = [:]
     private var mapping: [String: String] = [:]
     private var expiry = Date.distantPast
-    private var completed: [UUID: (CheckpointSummary, Date)] = [:]
 
     func refresh(_ directories: [String: String], prompts: [String: Date]) {
         let previous = mapping
@@ -75,25 +74,20 @@ final class CheckpointRequests {
               (-5..<45).contains(now.timeIntervalSince(request.date)),
               handled[request.id] == nil else { return }
         handled[request.id] = now + 90
-        completed = completed.filter { $0.value.1 > now }
         guard expiry > now, offers[request.session] == request.offer,
               let directory = directories[request.session], directory.hasPrefix("/"),
               mapping[request.session]?.hasPrefix(directory + "\0") == true else {
             answer(request, nil)
             return
         }
-        if let prior = completed[request.offer] {
-            answer(request, prior.0)
-            return
-        }
         guard !busy else {
             answer(request, nil)
             return
         }
+        offers[request.session] = UUID()
         busy = true
         defer { busy = false }
         let result = try? await coordinator.prepare(request.session, directory)
-        if let result { completed[request.offer] = (result, now + 90) }
         answer(request, result)
     }
 }

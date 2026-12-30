@@ -276,11 +276,24 @@ final class Model {
     private(set) var checkpoint: CheckpointRequest?
     private(set) var checkpointMessage: String?
 
+    private var presentedOffer: UUID?
+    private var presentedServer: UUID?
+
+    func presentCheckpoint(_ row: Work) {
+        checkpointMessage = nil
+        presentedOffer = row.session.flatMap { desk?.checkpointOffers?[$0] }
+        presentedServer = desk?.checkpointServer
+    }
+
     func prepare(_ row: Work) {
         guard checkpoint == nil, reach == .fine, let server = desk?.checkpointServer,
               let session = row.session, let offer = desk?.checkpointOffers?[session], row.state == .working, row.place == nil,
               work.contains(row) else {
             checkpointMessage = "Check that your Mac is online and both apps are up to date."
+            return
+        }
+        guard server == presentedServer, offer == presentedOffer else {
+            checkpointMessage = "The task changed. Close Handoff and review it again."
             return
         }
         let request = CheckpointRequest(server: server, session: session, date: Date(), offer: offer)
@@ -304,7 +317,6 @@ final class Model {
         }
     }
 
-    func resetCheckpointMessage() { checkpointMessage = nil }
 
     func checkMode(_ row: Work) {
         modeResult = nil
