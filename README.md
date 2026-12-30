@@ -47,6 +47,18 @@ underway ask    "New checkout" "Keep guest checkout?" \
 underway done   "New checkout" "Live, and ready to try"
 ```
 
+On the Mac and in the phone list, an estimate replaces the running timer.
+For a known forecast use `underway update "New checkout" --eta-seconds 300`
+to show about five minutes left. Set it to zero to clear. The same option
+works on `start`. Give the time left for the whole task, including later steps.
+
+Underway can also estimate repeated tasks with the same title, agent and
+steps. It uses the median of up to five recent successful runs on this Mac
+when at least four agree within 25%. It keeps up to 256 timing samples
+locally using hashed labels and ignores samples older than 30 days.
+If an estimate expires or progress goes quiet, elapsed time returns.
+Completion always shows actual duration. The Live Activity keeps elapsed time.
+
 `ask` waits and prints the chosen answer. Run `underway help` for the rest. To have your agents use it, add this to your `CLAUDE.md` or `AGENTS.md`:
 
 > Show work that takes more than a minute or two with `underway` (run `underway help` once). `update` lines may be technical. Write `ask`, `stuck` and `done` for a product owner: plain words about the product. Ask only what they alone can decide.

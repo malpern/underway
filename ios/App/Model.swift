@@ -38,6 +38,15 @@ final class Model {
                 return row
             }
             var sample = Desk(key: "", work: rows, isHidden: false)
+            if ProcessInfo.processInfo.environment["UNDERWAY_TIME_PREVIEW"] == "1" {
+                let now = Date()
+                var build = Work(id: "build", title: "Release checks", agent: nil, steps: ["Build", "Test"],
+                                 step: 1, line: "Running unit tests", state: .working, question: nil,
+                                 started: now - 90, updated: now)
+                build.estimatedFinish = now + 290
+                sample.work.insert(build, at: 0)
+                reach = .fine
+            }
             sample.inbox = Inbox()
             sample.supportsGroups = true
             if ProcessInfo.processInfo.environment["ISOLATED_PREVIEW"] == "1" {

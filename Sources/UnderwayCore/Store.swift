@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// A folder with one JSON file per piece of work. The command and the app share it,
 /// so nothing has to be running for an agent to report.
@@ -65,20 +66,30 @@ public struct Store: Sendable {
     }
 
     @discardableResult
-    public func start(_ title: String, steps: [String] = [], agent: String? = nil, line: String = "", session: String? = nil) throws -> Work {
+    public func start(_ title: String, steps: [String] = [], agent: String? = nil, line: String = "", session: String? = nil, remaining: Int? = nil) throws -> Work {
         let id = Self.slug(title)
         guard !id.isEmpty else { throw Problem("The title needs at least one letter or number.") }
         let time = now()
-        let work = Work(id: id, title: title, agent: agent, steps: steps, step: 0, line: line,
+        var work = Work(id: id, title: title, agent: agent, steps: steps, step: 0, line: line,
                         state: .working, question: nil, started: time, updated: time, session: session)
-        return try locked { try write(work) }
+        return try locked {
+            if let seconds = remaining {
+                work.estimatedFinish = seconds > 0 ? time + Double(seconds) : nil
+            } else if let duration = prediction(for: work, at: time) {
+                work.estimatedFinish = time + duration
+            }
+            return try write(work)
+        }
     }
 
     @discardableResult
-    public func update(_ name: String, line: String?, step: String? = nil) throws -> Work {
+    public func update(_ name: String, line: String?, step: String? = nil, remaining: Int? = nil) throws -> Work {
         try change(name) { work in
             if let step { work.step = try Self.index(of: step, in: work) }
             if let line { work.line = line }
+            if let seconds = remaining, work.state != .needsYou {
+                work.estimatedFinish = seconds > 0 ? now() + Double(seconds) : nil
+            }
             // An open question stays up: routine news must not push it away.
             if work.state != .needsYou { work.state = .working }
         }
@@ -96,6 +107,8 @@ public struct Store: Sendable {
         }
         if let picture, !FileManager.default.isReadableFile(atPath: picture.path) { throw Problem("No picture at \(picture.path)") }
         return try change(name) { work in
+            work.interrupted = true
+            work.estimatedFinish = nil
             work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil, asked: now())
             work.state = .needsYou
         }
@@ -119,6 +132,8 @@ public struct Store: Sendable {
     @discardableResult
     public func finish(_ name: String, line: String, stuck: Bool = false) throws -> Work {
         try change(name) { work in
+            if stuck { work.interrupted = true }
+            work.estimatedFinish = nil
             work.report = stuck ? UUID() : nil
             work.dismissed = nil
             work.state = stuck ? .stuck : .done
@@ -220,7 +235,12 @@ public struct Store: Sendable {
             work.retired = nil
             if work.session == nil { work.session = reportingSession }
             work.updated = now()
-            return work.state == before.state && work == before ? work : try write(work)
+            guard work != before else { return work }
+            let saved = try write(work)
+            if before.isRunning && saved.isSuccess && saved.interrupted != true {
+                recordDuration(saved)
+            }
+            return saved
         }
     }
 
@@ -246,5 +266,44 @@ extension Store {
         try locked {
             try JSONEncoder().encode(rows.filter(\.isPaused)).write(to: folder.appending(path: ".paused"), options: .atomic)
         }
+    }
+}
+
+// Only successful, uninterrupted repeats with matching steps count. This
+// cache is local to the reporter. Never retain prompts, paths or titles.
+private extension Store {
+    struct Timing: Codable {
+        let key: String
+        let ended: Date
+        let duration: TimeInterval
+    }
+
+    var timingFile: URL { folder.appending(path: ".durations") }
+
+    func timingKey(_ work: Work) -> String {
+        let parts = [work.title, work.agent ?? ""] + work.steps
+        return Data(SHA256.hash(data: Data(parts.map { "\($0.utf8.count):\($0)" }.joined().utf8))).base64EncodedString()
+    }
+
+    func timings(at time: Date) -> [Timing] {
+        guard let data = try? Data(contentsOf: timingFile),
+              let values = try? JSONDecoder().decode([Timing].self, from: data) else { return [] }
+        return values.filter { (0.0..<2592000.0).contains(time.timeIntervalSince($0.ended)) }
+    }
+
+    func recordDuration(_ work: Work) {
+        guard work.steps.count >= 2 else { return }
+        var history = timings(at: work.updated)
+        history.append(Timing(key: timingKey(work), ended: work.updated, duration: work.updated.timeIntervalSince(work.started)))
+        try? JSONEncoder().encode(history.suffix(256)).write(to: timingFile, options: .atomic)
+    }
+
+    func prediction(for work: Work, at time: Date) -> TimeInterval? {
+        guard work.steps.count >= 2 else { return nil }
+        let key = timingKey(work)
+        let times = timings(at: time).filter { $0.key == key }.suffix(5).map(\.duration).sorted()
+        guard times.count >= 4, let first = times.first, let last = times.last,
+              first >= 60, last <= 86400, last <= first * 1.25 else { return nil }
+        return (times[(times.count - 1) / 2] + times[times.count / 2]) / 2
     }
 }

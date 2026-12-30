@@ -293,13 +293,13 @@ private struct Row: View {
             if let request = work.request {
                 RequestBadge(request: request).fixedSize()
             } else {
-                Text(work.elapsed(at: now)).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                Text(work.timeLabel(at: now, compact: true)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.white.opacity(0.62)).fixedSize()
             }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(work.elapsed(at: now))")
+        .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(work.timeLabel(at: now, spoken: true))")
         .accessibilityAddTraits(work.state == .needsYou || app != nil ? [] : .isStaticText)
     }
 

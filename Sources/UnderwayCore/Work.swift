@@ -36,6 +36,8 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public var question: Question?
     public var started: Date
     public var updated: Date
+    public var estimatedFinish: Date?
+    var interrupted: Bool?
     /// The conversation it belongs to, as Little Herd names it: `claude:…` or `codex:…`.
     public var session: String?
     /// The machine it runs on, when that isn't this Mac.
@@ -160,6 +162,26 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         case .working where isSilent(at: now): "No update for \(Self.span(now.timeIntervalSince(updated)))"
         default: line.isEmpty ? (steps.indices.contains(step) ? steps[step] : "Working") : line
         }
+    }
+
+    /// A finish date lets both screens count down without a message every tick.
+    public func timeLabel(at now: Date, compact: Bool = false, spoken: Bool = false) -> String {
+        guard isRunning, isCompacting != true, request == nil, !isSilent(at: now),
+              let finish = estimatedFinish, finish > now, now >= started,
+              finish.timeIntervalSince(now) <= 86400 else { return elapsed(at: now) }
+        let seconds = finish.timeIntervalSince(now)
+        let suffix = compact ? "" : " left"
+        if seconds < 60 { return spoken ? "Less than a minute left" : "<1m" + suffix }
+        let minutes = Int(ceil(seconds / 60))
+        if minutes < 60 {
+            return spoken ? "About \(minutes) \(minutes == 1 ? "minute" : "minutes") left" : "~\(minutes)m" + suffix
+        }
+        let hours = minutes / 60, rest = minutes % 60
+        if spoken {
+            let detail = rest == 0 ? "" : " \(rest) \(rest == 1 ? "minute" : "minutes")"
+            return "About \(hours) \(hours == 1 ? "hour" : "hours")\(detail) left"
+        }
+        return "~\(hours)h" + (rest == 0 ? "" : "\(rest)m")
     }
 
     public func elapsed(at now: Date) -> String {

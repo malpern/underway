@@ -199,3 +199,68 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     try desk.store.dismiss(block)
     #expect(desk.store.all().isEmpty)
 }
+
+@Test func remainingTimeRequiresEvidenceAndCanBeCleared() async throws {
+    let desk = Desk()
+    let result = await desk.command().run(["start", "Compile", "--eta-seconds", "300"])
+    #expect(result.status == 0)
+    guard result.status == 0 else { return }
+    var work = try desk.store.find("Compile")
+    #expect(work.timeLabel(at: desk.now) == "~5m left")
+    #expect(work.timeLabel(at: desk.now, compact: true) == "~5m")
+    desk.pass(90)
+    #expect(work.timeLabel(at: desk.now) == "~4m left")
+    #expect(work.timeLabel(at: desk.now + 151) == "<1m left")
+    #expect(work.timeLabel(at: desk.now + 210) == "5:00")
+    work.isYourTurn = true
+    #expect(work.timeLabel(at: desk.now) == work.elapsed(at: desk.now))
+    #expect(await desk.command().run(["update", "Compile", "--eta-seconds", "0"]).status == 0)
+    #expect(try desk.store.find("Compile").estimatedFinish == nil)
+    #expect(await desk.command().run(["update", "Compile", "--eta-seconds", "-1"]).status == 1)
+}
+
+@Test func onlyConsistentRepeatsGetAnEstimate() throws {
+    let desk = Desk()
+    func start() throws -> Work { try desk.store.start("Release", steps: ["Build", "Test"]) }
+    for duration in [300.0, 280, 320, 300] {
+        #expect(try start().estimatedFinish == nil)
+        desk.pass(duration)
+        try desk.store.finish("Release", line: "Ready")
+        try desk.store.finish("Release", line: "Ready")
+    }
+    #expect(try desk.store.start("Release", steps: ["Build", "Ship"]).estimatedFinish == nil)
+    let predicted = try start()
+    #expect(predicted.estimatedFinish == desk.now + 300)
+    #expect(predicted.timeLabel(at: desk.now, spoken: true) == "About 5 minutes left")
+    desk.pass(900)
+    try desk.store.finish("Release", line: "Done")
+    #expect(try start().estimatedFinish == nil)
+}
+
+@Test func estimatesYieldToPausesQuestionsAndActualDuration() throws {
+    let desk = Desk()
+    var work = try desk.store.start("Tests", remaining: 4500)
+    #expect(work.timeLabel(at: desk.now) == "~1h15m")
+    #expect(work.timeLabel(at: desk.now + 600) == work.elapsed(at: desk.now + 600))
+    work.isCompacting = true
+    #expect(work.timeLabel(at: desk.now) == work.elapsed(at: desk.now))
+    work = try desk.store.ask("Tests", "Proceed?", options: [.init("Yes", "Continue")])
+    #expect(work.estimatedFinish == nil)
+    desk.pass(120)
+    let done = try desk.store.finish("Tests", line: "Ready")
+    #expect(done.timeLabel(at: desk.now + 600) == "2 min")
+}
+
+@Test func timingHistoryIsLocalAndExpires() throws {
+    let desk = Desk()
+    for _ in 0..<4 {
+        try desk.store.start("Local fixture", steps: ["Build", "Verify"])
+        desk.pass(100)
+        try desk.store.finish("Local fixture", line: "Ready")
+    }
+    let cache = try String(contentsOf: desk.folder.appending(path: ".durations"), encoding: .utf8)
+    #expect(!cache.contains("Local fixture") && !cache.contains("Verify"))
+    desk.pass(31 * 86400)
+    let fresh = try desk.store.start("Local fixture", steps: ["Build", "Verify"])
+    #expect(fresh.estimatedFinish == nil)
+}
