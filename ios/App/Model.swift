@@ -43,6 +43,7 @@ final class Model {
             if ProcessInfo.processInfo.environment["ISOLATED_PREVIEW"] == "1" {
                 sample.checkpointServer = UUID()
                 sample.isolatedReview = true
+                sample.taskHandoff = ProcessInfo.processInfo.environment["TASK_PREVIEW"] == "1"
                 sample.checkpointOffers = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, UUID()) })
                 reach = .fine
             }
@@ -50,6 +51,16 @@ final class Model {
             return
         }
         #endif
+        if !restoredTask {
+            restoredTask = true
+            if let data = UserDefaults.standard.data(forKey: "isolated.request"),
+               let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: data),
+               prior.action == "takeover", (-5..<690).contains(Date().timeIntervalSince1970 - prior.issued),
+               isolatedPending == nil {
+                isolatedPending = prior
+                expire(prior)
+            }
+        }
         async let telling: Void = keepTelling()
         while !Task.isCancelled {
             await look()
@@ -107,13 +118,18 @@ final class Model {
     }
 
     private func read(_ letter: Letter) {
-        if letter.name.hasPrefix("isolatedResult-"), let reply = letter.read(IsolatedReply.self),
+        if let pending = isolatedPending, pending.action == "takeover",
+           letter.name == "taskProgress-" + pending.id.uuidString,
+           let update = letter.read(IsolatedReply.self), update.matches(pending),
+           let at = letter.left, Date().timeIntervalSince(at) < 120, !stoppingTask {
+            taskProgress = update.result.progress
+        } else if letter.name.hasPrefix("isolatedResult-"), let reply = letter.read(IsolatedReply.self),
            letter.name == reply.name, let stamp = letter.left, (-5..<900).contains(Date().timeIntervalSince(stamp)) {
             if let request = isolatedPending, reply.matches(request) {
                 accept(reply)
             } else if let stored = UserDefaults.standard.data(forKey: "isolated.request"),
                       let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: stored),
-                      reply.matches(prior), (prior.action == "continue" && reply.result.answer != nil) || prior.action == "apply" {
+                      reply.matches(prior), (prior.action == "continue" && reply.result.answer != nil) || prior.action == "apply" || prior.action == "takeover" {
                 // Restore recent drafts on relaunch, never a preview or authorization.
                 if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
                     recovered[reply.session] = (stamp, reply)
@@ -302,11 +318,16 @@ final class Model {
     private(set) var isolatedMessage: String?
     private var recovered: [String: (Date, IsolatedReply)] = [:]
     private var openSession: String?
+    private var restoredTask = false
+    private(set) var taskProgress: String?
+    private(set) var stoppingTask = false
+    var supportsTask: Bool { desk?.taskHandoff == true }
     var supportsIsolation: Bool { desk?.isolatedReview == true }
 
     private func accept(_ reply: IsolatedReply) {
+        let takeover = isolatedPending?.action == "takeover"
         isolatedPending = nil
-        if reply.result.answer != nil || reply.result.applied != nil { recovered[reply.session] = (Date(), reply) }
+        if takeover || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
             isolatedReply = reply
             isolatedMessage = reply.result.problem
@@ -330,7 +351,35 @@ final class Model {
         sendIsolated(request)
     }
 
-    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil) {
+    func handOver(_ reply: IsolatedReply, selected: Set<Int>, excluded: Set<Int>) {
+        guard supportsTask, canApply(reply), let request = IsolatedRequest(takingOver: reply,
+              selected: selected.sorted(), excluding: excluded.sorted(), at: Date()) else {
+            isolatedMessage = "This task changed. Reopen Handoff."
+            return
+        }
+        recovered[reply.session] = nil
+        sendIsolated(request)
+    }
+
+    func stopTask() {
+        guard let request = isolatedPending, request.action == "takeover" else { return }
+        stoppingTask = true
+        taskProgress = "Requesting a stop…"
+        Task {
+            do {
+                try await cloud.leave(IsolatedRequest(controlFor: request, cancel: true, at: Date()).letter())
+                guard isolatedPending?.id == request.id else { return }
+                taskProgress = "Stop sent. Waiting for Mac confirmation. You can retry."
+                stoppingTask = false
+            } catch {
+                guard isolatedPending?.id == request.id else { return }
+                taskProgress = "Couldn’t send the stop request. Try again."
+                stoppingTask = false
+            }
+        }
+    }
+
+    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil, taskMode: Bool = false) {
         guard let key = row.session, let server = desk?.checkpointServer,
               let offer = desk?.checkpointOffers?[key], reach == .fine,
               supportsIsolation, isolatedPending == nil, checkpoint == nil,
@@ -347,18 +396,25 @@ final class Model {
                   selected.contains(where: { items[$0].hasPrefix("Request\n") }) else { return }
         }
         let request = IsolatedRequest(server: server, session: key, offer: offer, at: Date(),
-                                      preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile, projectKey: projectKey, fileKey: fileKey)
+                                      preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile, projectKey: projectKey, fileKey: fileKey, taskMode: taskMode)
         sendIsolated(request)
     }
 
     private func sendIsolated(_ request: IsolatedRequest) {
+        stoppingTask = false
+        taskProgress = nil
         isolatedPending = request
         isolatedReply = nil
         isolatedMessage = nil
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
             let data: String
-            if request.action == "apply" {
+            if request.action == "takeover" {
+                guard request.excluded == [2], request.indices == [0], request.stopped == true else { return }
+                data = #"{"taskSummary":"Fixed conversion and coverage.","changed":["Units.swift","Checks.swift"],"finished":true}"#
+            } else if request.taskMode == true {
+                data = #"{"scope":"example","source":"Claude Max","destination":"ChatGPT personal","project":"Units","branch":"main","taskFiles":["Units.swift","Checks.swift","Extra.swift"],"excerpts":["Request\nFix grams and update tests."]}"#
+            } else if request.action == "apply" {
                 data = #"{"applied":"units.py"}"#
             } else if request.action == "continue" && request.includeFile && request.indices == [0, 1] && ProcessInfo.processInfo.environment["EDIT_PREVIEW"] == "1" {
                 data = #"{"answer":"Correct the conversion.","edit":{"scope":"test","source":"Claude Max","destination":"ChatGPT personal","project":"Units","file":"units.py","before":"return n*100","after":"return n*1000"}}"#
@@ -384,13 +440,22 @@ final class Model {
             do { try await cloud.leave(request.letter()) }
             catch {
                 if isolatedPending?.id == request.id {
-                    isolatedPending = nil
-                    isolatedMessage = "Couldn’t contact your Mac. Check the connection."
+                    if request.action == "takeover" {
+                        taskProgress = "Delivery uncertain. Keep the original agent stopped until the Mac confirms."
+                    } else {
+                        isolatedPending = nil
+                        isolatedMessage = "Couldn’t contact your Mac. Check the connection."
+                    }
                 }
             }
         }
+        expire(request)
+    }
+
+    private func expire(_ request: IsolatedRequest) {
         Task {
-            try? await Task.sleep(for: .seconds(155))
+            let limit: Double = request.action == "takeover" ? 710 : 155
+            try? await Task.sleep(for: .seconds(max(0, request.issued + limit - Date().timeIntervalSince1970)))
             if isolatedPending?.id == request.id {
                 isolatedPending = nil
                 isolatedMessage = "The Mac hasn’t confirmed the result. Check before retrying."

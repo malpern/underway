@@ -105,7 +105,7 @@ final class PhoneLink {
     // Only the write receipt survives a delivery failure. Never replay an approval.
     func deliverEdit(_ reply: IsolatedReply) async {
         guard reply.result.edit == nil, reply.result.excerpts == nil, reply.result.answer == nil,
-              reply.result.problem != nil || reply.result.applied != nil else { return }
+              reply.result.problem != nil || reply.result.applied != nil || reply.result.taskSummary != nil else { return }
         deliveries[reply.name] = Delivery(result: reply, expires: Date() + 900)
         save()
         await flushEdits()
@@ -122,6 +122,23 @@ final class PhoneLink {
                 cleanup[name] = entry.expires
                 deliveries[name] = nil
             } catch { phoneLog.error("Will retry delivery of the edit result.") }
+        }
+    }
+
+    private func showTaskProgress(_ request: IsolatedRequest) async {
+        let name = "taskProgress-" + request.id.uuidString
+        var last: String?
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard let running = board.checkpoints.running, running.request.id == request.id else { return }
+            let query = IsolatedRequest(controlFor: request, cancel: false, at: Date())
+            guard let result = try? await IsolatedHelper.installed.run(query, running.path),
+                  let progress = result.progress, progress != last, !Task.isCancelled else { continue }
+            do {
+                try await mail.leave(Letter(name, try JSONEncoder().encode(IsolatedReply(request, result))))
+                cleanup[name] = Date() + 900
+                last = progress
+            } catch { phoneLog.error("Task progress unavailable.") }
         }
     }
 
@@ -161,14 +178,19 @@ final class PhoneLink {
                     }
                     consumed.append(letter.name)
                 }
-                for letter in letters where letter.name.hasPrefix("isolatedResult-") {
+                for letter in letters where letter.name.hasPrefix("isolatedResult-") || letter.name.hasPrefix("taskProgress-") {
                     cleanup[letter.name] = (letter.left ?? now) + 900
                 }
                 for letter in letters where letter.name.hasPrefix("isolated-") {
                     Task { [weak self] in
-                        guard let self, let reply = await board.checkpoints.isolated(
+                        guard let self, let request = letter.read(IsolatedRequest.self) else { return }
+                        let progress = Task {
+                            if request.action == "takeover" { await showTaskProgress(request) }
+                        }
+                        defer { progress.cancel() }
+                        guard let reply = await board.checkpoints.isolated(
                             letter, directories: board.localProjects) else { return }
-                        if letter.read(IsolatedRequest.self)?.action == "apply" {
+                        if request.action == "apply" || request.action == "takeover" {
                             await deliverEdit(reply)
                             await share()
                             return
@@ -223,6 +245,9 @@ final class PhoneLink {
         desk.inbox = board.inbox
         desk.supportsGroups = true
         desk.isolatedReview = FileManager.default.isExecutableFile(atPath: IsolatedHelper.executable.path) ? true : nil
+        if desk.isolatedReview == true,
+           let build = Bundle(path: "/Applications/Little Herd.app")?.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           (Int(build) ?? 0) >= 119 { desk.taskHandoff = true }
         desk.checkpointServer = board.checkpoints.server
         desk.checkpointReplies = board.checkpoints.replies
         desk.checkpointOffers = board.checkpoints.offers.filter { board.localProjects[$0.key] != nil }

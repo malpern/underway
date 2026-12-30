@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var taskMode = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
     @State private var handoff: Work?
@@ -16,6 +17,12 @@ struct WorkList: View {
     var body: some View {
         NavigationStack {
             List {
+                if model.isolatedPending?.action == "takeover" {
+                    Section("Task handoff") {
+                        Text(model.taskProgress ?? "Waiting for Mac confirmation…")
+                        Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
+                    }
+                }
                 Group {
                     if model.reach == .offline, !model.work.isEmpty {
                         Label("Offline. This may be out of date.", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
@@ -89,7 +96,7 @@ struct WorkList: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .overlay { if model.work.isEmpty { Nothing(model: model) } }
+            .overlay { if model.work.isEmpty && model.isolatedPending?.action != "takeover" { Nothing(model: model) } }
             .background(.black)
             .navigationTitle("Underway")
             .toolbar {
@@ -133,7 +140,7 @@ struct WorkList: View {
                         Text(row.title).font(.headline)
                         Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
                     }
-                    if model.supportsIsolation {
+                    if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
                         isolatedSection(row)
                     }
                     Section("Local recovery") {
@@ -199,9 +206,35 @@ struct WorkList: View {
         if let pending = model.isolatedPending {
             Section {
                 Text(pending.session != row.session ? "Another request is in progress." :
+                     pending.action == "takeover" ? (model.taskProgress ?? "Waiting for the Mac to accept the task…") :
                      pending.action == "preview" ? "Checking accounts and preparing the preview…" :
                      pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
                      "Waiting for the Mac and \(destination)…")
+                if pending.session == row.session && pending.action == "takeover" {
+                    Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
+                    Text("Stopping preserves changes already applied.")
+                }
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let summary = reply.result.taskSummary {
+            let changes = reply.result.changed ?? []
+            Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
+                Text(verbatim: summary).textSelection(.enabled)
+                ForEach(changes, id: \.self) { name in Text(verbatim: name) }
+                Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
+                Button("Review current work") { model.clearDraft() }
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let files = reply.result.taskFiles {
+            TaskConsent(model: model, reply: reply, destination: destination, files: files).id(reply.id)
+        } else if taskMode, let reply = model.isolatedReply, reply.session == row.session,
+                  let projects = reply.result.projects, !projects.isEmpty {
+            Section("Choose the personal project for this task") {
+                ForEach(projects.keys.sorted(), id: \.self) { key in
+                    Button { model.isolated(row, includeFile: true, projectKey: key, taskMode: true) } label: {
+                        Text(verbatim: projects[key] ?? "")
+                    }
+                }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let file = reply.result.applied {
@@ -286,6 +319,15 @@ struct WorkList: View {
                 Button("Keep working", role: .cancel) { handoff = nil }
             }
         } else {
+            if model.supportsTask {
+                Section("Task handoff") {
+                    Text("Review context and eligible files privately over iCloud. Give \(destination) one approval to work across the project.")
+                    Button("Review entire task") {
+                        taskMode = true
+                        model.isolated(row, includeFile: true, taskMode: true)
+                    }.disabled(model.checkpoint != nil)
+                }
+            }
             Section("Draft from \(destination)") {
                 Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
@@ -295,6 +337,7 @@ struct WorkList: View {
                     Text("Preview a small, changed source file or choose from registered projects on the Mac. Select that file in the preview to request an edit. Check it for sensitive data first.")
                 }
                 Button("Review handoff") {
+                    taskMode = false
                     selected = []
                     model.isolated(row, includeFile: includeFile)
                 }.disabled(model.checkpoint != nil)
@@ -303,6 +346,7 @@ struct WorkList: View {
     }
 
     private func showHandoff(_ row: Work) {
+        taskMode = false
         selected = []
         includeFile = false
         model.presentCheckpoint(row)
@@ -566,5 +610,65 @@ private struct ConfirmEdit: View {
     private func code(_ value: String) -> some View {
         Text(verbatim: value).font(.system(.body, design: .monospaced))
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    }
+}
+
+private struct TaskConsent: View {
+    let model: Model
+    let reply: IsolatedReply
+    let destination: String
+    let files: [String]
+    @State private var selected = Set<Int>()
+    @State private var excluded = Set<Int>()
+    @State private var stopped = false
+    @State private var confirming = false
+
+    private var ready: Bool {
+        stopped && model.canApply(reply) && excluded.count < files.count &&
+        (reply.result.excerpts ?? []).enumerated().contains { selected.contains($0.offset) && $0.element.hasPrefix("Request\n") }
+    }
+
+    var body: some View {
+        let result = reply.result
+        let items = result.excerpts ?? []
+        Section("Task handoff") {
+            Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
+            Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
+            Text("Only for personal work. \(destination) can read and edit included files and create source files in their folders. Exclude sensitive files and check excerpts before sharing.")
+            NavigationLink("Review files (\(files.count - excluded.count) included)") {
+                List(files.indices, id: \.self) { index in
+                    Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
+                        if on { excluded.remove(index) } else { excluded.insert(index) }
+                    }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
+                }.navigationTitle("Included files")
+            }.accessibilityIdentifier("task-files")
+        }
+        Section("Share at least one request") {
+            ForEach(items.indices, id: \.self) { index in
+                Toggle(isOn: Binding { selected.contains(index) } set: { on in
+                    if on { selected.insert(index) } else { selected.remove(index) }
+                }) { Text(verbatim: items[index]).fixedSize(horizontal: false, vertical: true) }
+                    .accessibilityIdentifier("task-excerpt-\(index)")
+            }
+        }
+        Section {
+            Text("One approval covers up to 64 files, 12 steps and 10 minutes. No shell, tests or deployments. Subscription limits and extra usage may apply.")
+            Toggle("I stopped the original agent and checked that no other writers or operations are running.", isOn: $stopped)
+                .accessibilityIdentifier("task-stopped")
+            if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
+            Button("Continue in \(destination)") { confirming = true }
+                .accessibilityIdentifier("task-continue")
+                .disabled(!ready)
+                .alert("Hand off to \(destination)?", isPresented: $confirming) {
+                    Button("Hand off task") {
+                        if ready { model.handOver(reply, selected: selected, excluded: excluded) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Share the selected text and allow edits to included files and new source files without further approval. Keep the original agent stopped.")
+                }
+        }.onChange(of: model.canApply(reply)) { _, allowed in
+            if !allowed { stopped = false }
+        }
     }
 }

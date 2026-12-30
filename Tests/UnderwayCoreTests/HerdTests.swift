@@ -680,3 +680,60 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(duplicate == nil && replay?.result.applied == nil)
     #expect(await broker.writes == 1)
 }
+
+@Test @MainActor func taskConsentCoversMultipleFilesOnce() async throws {
+    actor Broker {
+        var writes = 0
+        func run(_ request: IsolatedRequest) throws -> IsolatedResult {
+            let data: String
+            switch request.action {
+            case "preview": data = #"{"source":"a","destination":"b","branch":"main","project":"Units","scope":"task","taskFiles":["a.py","b.py","c.py"],"excerpts":["Request\nFix"]}"#
+            default:
+                writes += 1
+                data = #"{"changed":["a.py","b.py"],"finished":true,"taskSummary":"Done"}"#
+            }
+            return try JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8))
+        }
+    }
+    let broker = Broker()
+    let helper = IsolatedHelper { request, _ in try await broker.run(request) }
+    let handler = CheckpointRequests(clock: { start })
+    let key = "claude:" + UUID().uuidString, paths = [key: "/fixture"]
+    handler.refresh(paths, prompts: [:])
+    let offer = try #require(handler.offers[key])
+    func send(_ request: IsolatedRequest) async throws -> IsolatedReply? {
+        var letter = try request.letter()
+        letter.left = start
+        return await handler.isolated(letter, directories: paths, helper: helper)
+    }
+    let preview = try await send(IsolatedRequest(server: handler.server, session: key, offer: offer, at: start, includeFile: true, taskMode: true))
+    let reply = try #require(preview)
+    #expect(IsolatedRequest(takingOver: reply, selected: [], excluding: [], at: start) == nil)
+    #expect(IsolatedRequest(takingOver: reply, selected: [0], excluding: [0, 1, 2], at: start) == nil)
+    func grant() throws -> IsolatedRequest {
+        try #require(IsolatedRequest(takingOver: reply, selected: [0], excluding: [2], at: start))
+    }
+    let decoder = JSONDecoder()
+    for (field, value) in ["stopped": false as Any, "scope": "other", "editDigest": "other"] {
+        let data = try JSONEncoder().encode(grant())
+        var body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        body[field] = value
+        let forged = try decoder.decode(IsolatedRequest.self, from: JSONSerialization.data(withJSONObject: body))
+        let bad = try await send(forged)
+        #expect(bad?.result.changed == nil)
+    }
+    #expect(await broker.writes == 0)
+    let stopped = try grant()
+    let cancel = IsolatedRequest(controlFor: stopped, cancel: true, at: start)
+    _ = try await send(cancel)
+    let late = try await send(stopped)
+    #expect(late?.result.changed == nil)
+    #expect(await broker.writes == 0)
+    let confirmation = try grant()
+    let applied = try await send(confirmation)
+    #expect(applied?.result.changed == ["a.py", "b.py"])
+    let duplicate = try await send(confirmation)
+    let replay = try await send(grant())
+    #expect(duplicate == nil && replay?.result.changed == nil)
+    #expect(await broker.writes == 1)
+}

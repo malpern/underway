@@ -59,6 +59,9 @@ final class CheckpointRequests {
     private let coordinator: LocalCheckpoint
     private let clock: @Sendable () -> Date
     private var busy = false
+    private var grants: [UUID: (String, Int, Date)] = [:]
+    private var cancelled: [UUID: Date] = [:]
+    private(set) var running: (request: IsolatedRequest, path: String)?
     private var edits: [UUID: (session: String, offer: UUID, edit: ReviewedEdit, expires: Date)] = [:]
     private var tickets: [UUID: (session: String, offer: UUID, scope: String, count: Int, expires: Date)] = [:]
 
@@ -110,7 +113,7 @@ struct IsolatedHelper: Sendable {
             try process.run()
             defer { if process.isRunning { process.terminate() } }
             let timeout = Task {
-                try await Task.sleep(for: .seconds(115))
+                try await Task.sleep(for: .seconds(request.action == "takeover" ? 700 : 115))
                 if process.isRunning { process.terminate() }
             }
             defer { timeout.cancel() }
@@ -133,10 +136,21 @@ extension CheckpointRequests {
         edits = edits.filter { $0.value.expires > now && offers[$0.value.session] == $0.value.offer }
         guard let request = letter.read(IsolatedRequest.self), request.name == letter.name,
               request.server == server, let left = letter.left,
-              (-5..<45).contains(now.timeIntervalSince(left)),
-              (-5..<45).contains(now.timeIntervalSince1970 - request.issued),
+              (-5..<(request.action == "cancel" ? 710.0 : 45.0)).contains(now.timeIntervalSince(left)),
+              (-5..<(request.action == "cancel" ? 710.0 : 45.0)).contains(now.timeIntervalSince1970 - request.issued),
               handled[request.id] == nil else { return nil }
         handled[request.id] = now + 90
+        grants = grants.filter { $0.value.2 > now }
+        cancelled = cancelled.filter { $0.value > now }
+        if request.action == "cancel", let id = request.ticket {
+            cancelled[id] = now + 90
+            if let running, running.request.id == id, running.request.session == request.session,
+               running.request.offer == request.offer {
+                let stop = IsolatedRequest(controlFor: running.request, cancel: true, at: now)
+                _ = try? await helper.run(stop, running.path)
+            }
+            return nil
+        }
         func refused(_ text: String) -> IsolatedReply { IsolatedReply(request, .init(problem: text)) }
         let key = request.session
         guard expiry > now, offers[key] == request.offer, let path = directories[key],
@@ -144,12 +158,28 @@ extension CheckpointRequests {
             return refused("The Mac or task changed. Review again.")
         }
         guard !busy else { return refused("Another handoff is in progress.") }
-        if request.action != "apply" && (request.stopped != nil || request.editDigest != nil) { return nil }
+        if request.action != "apply" && request.action != "takeover" && (request.stopped != nil || request.editDigest != nil) { return nil }
         switch request.action {
         case "preview":
             guard request.ticket == nil, request.indices.isEmpty, request.scope == nil else { return nil }
+        case "takeover":
+            guard cancelled[request.id] == nil, request.taskMode == true, request.stopped == true,
+                  request.includeFile, request.fileKey == nil, let id = request.ticket,
+                  let grant = tickets[id], grant.session == key, grant.offer == request.offer,
+                  grant.scope == request.scope, let access = grants[id], access.0 == request.editDigest,
+                  let excluded = request.excluded, excluded.count < access.1,
+                  excluded == Array(Set(excluded)).sorted(), excluded.allSatisfy({ 0..<access.1 ~= $0 }),
+                  !request.indices.isEmpty, request.indices == Array(Set(request.indices)).sorted(),
+                  request.indices.allSatisfy({ 0..<grant.count ~= $0 }) else {
+                return refused("Task authorization expired, stopped or changed. Review again.")
+            }
+            grants[id] = nil
+            tickets = tickets.filter { $0.value.session != key }
+            edits = edits.filter { $0.value.session != key }
+            offers[key] = UUID()
+            running = (request, path)
         case "continue":
-            guard let id = request.ticket, let grant = tickets[id], grant.session == key,
+            guard request.taskMode == nil, let id = request.ticket, grants[id] == nil, let grant = tickets[id], grant.session == key,
                   grant.offer == request.offer, grant.scope == request.scope,
                   !request.indices.isEmpty, request.indices == Array(Set(request.indices)).sorted(),
                   request.indices.allSatisfy({ 0..<(grant.count) ~= $0 }) else {
@@ -170,7 +200,7 @@ extension CheckpointRequests {
         default: return nil
         }
         busy = true
-        defer { busy = false }
+        defer { busy = false; running = nil }
         do {
             let result = try await helper.run(request, path)
             if request.action == "preview", let scope = result.scope, let excerpts = result.excerpts {
@@ -178,6 +208,9 @@ extension CheckpointRequests {
                     return refused("The task changed. Request a fresh preview.")
                 }
                 tickets[request.id] = (key, request.offer, scope, excerpts.count, clock() + 300)
+                if request.taskMode == true, let token = result.taskDigest, let files = result.taskFiles {
+                    grants[request.id] = (token, files.count, clock() + 300)
+                }
             }
             if request.action == "continue", request.includeFile, let edit = result.edit,
                result.answer != nil, offers[key] == request.offer, expiry > clock() {

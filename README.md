@@ -71,7 +71,23 @@ leading swipe or context menu. Preparing a checkpoint asks Little Herd to
 save Git metadata on the Mac. The phone receives counts only. The checkpoint
 is partial. Older coordinators cannot confirm a checkpoint.
 
-For eligible desktop conversations, **Review handoff** on iPhone separately
+For eligible desktop conversations, open **Handoff → Review entire task**
+on iPhone. Choose the registered personal project if asked. Check both
+accounts and the branch. Review the included filenames and exclude anything
+sensitive. Choose at least one request. Stop the original agent and check for
+unsaved changes, other writers and pending operations. Keep them stopped.
+Tap **Continue** and confirm **Hand off task** once.
+
+The destination can inspect included files and change source and tests,
+including new files in included folders, without further approval. It works
+for up to 12 steps, ten minutes and 64 changed files. Extra usage may apply.
+It cannot run commands, tests or deployments. The original conversation
+remains available. This mode uses isolated calls without a new chat link.
+**Stop handoff** asks the Mac to stop at the next safe check. Wait for
+confirmation. Already applied changes remain. Check the checkout after any
+interruption and run tests before resuming.
+
+For a single draft instead, **Review handoff** on iPhone separately
 requests a private preview over iCloud. Verify the project and both personal
 accounts. Choose a request and any other safe excerpts to share, then tap
 **Request draft** for one tool-free response. You can include a small changed file
