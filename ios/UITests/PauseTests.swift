@@ -198,12 +198,23 @@ extension PauseTests {
 extension PauseTests {
     @MainActor
     func testOfferToConversation() throws {
+        try continueConversation(reverse: false)
+    }
+
+    @MainActor
+    func testReverseOfferToConversation() throws {
+        try continueConversation(reverse: true)
+    }
+
+    @MainActor
+    private func continueConversation(reverse: Bool) throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
         for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW"] {
             app.launchEnvironment[key] = "1"
         }
+        if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
         app.launch()
         defer { app.terminate() }
         func capture() {
@@ -226,6 +237,16 @@ extension PauseTests {
         app.buttons["Open conversation"].tap()
         let field = app.descendants(matching: .any)["chat-note"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6))
+        let title = reverse ? "Claude · Units" : "Codex · Units"
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+        app.navigationBars[title].buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        app.buttons["Options"].tap()
+        app.buttons["Handoff conversations"].tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("How about three?")
         app.buttons["Send message"].tap()

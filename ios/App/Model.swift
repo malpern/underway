@@ -28,9 +28,10 @@ final class Model {
     func follow() async {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
             let rows = ["Unit conversion", "Export layout"].map { title in
                 let stamp = Date() - 240
-                var row = Work(id: "claude:" + UUID().uuidString, title: title, agent: "Claude",
+                var row = Work(id: (reverse ? "codex:" : "claude:") + UUID().uuidString, title: title, agent: reverse ? "Codex" : "Claude",
                                steps: [], step: 0, line: "", state: .working, question: nil, started: stamp, updated: stamp)
                 row.session = row.id
                 row.isYourTurn = true
@@ -483,12 +484,13 @@ final class Model {
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
             if ProcessInfo.processInfo.environment["CONTINUITY_PREVIEW"] == "1",
                request.conversation == true || request.action == "respond" || request.action == "open" || request.action == "conversations" {
-                let info = ConversationInfo(id: request.ticket ?? UUID(), revision: UUID(), provider: "codex",
-                    project: "Units", destination: "Codex personal", session: request.session, updated: Date().timeIntervalSince1970)
+                let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
+                let info = ConversationInfo(id: request.ticket ?? UUID(), revision: UUID(), provider: reverse ? "claude" : "codex",
+                    project: "Units", destination: reverse ? "Claude personal" : "Codex personal", session: request.session, updated: Date().timeIntervalSince1970)
                 var result = IsolatedResult(problem: "")
                 result.problem = nil
                 if request.action == "conversations" {
-                    result.conversations = [info]
+                    result.conversations = recovered.values.compactMap { $0.1.result.chat?.info }
                 } else {
                     var messages = ["Convert kilograms to grams.", "I will use a factor of 1000."]
                     if let note = request.note { messages += [note, "Three kilograms is 3000 grams."] }
@@ -516,7 +518,10 @@ final class Model {
                 #"{"scope":"test","source":"Claude Max · Sample","destination":"ChatGPT personal · Sample","excerpts":["Request\nConvert kilograms to grams.","Response\nA conversion test failed."]}"# :
                 #"{"answer":"Proposed change: multiply kilograms by 1000."}"#
             }
-            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8)) {
+            let preview = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1" ?
+                data.replacingOccurrences(of: "Claude Max", with: "Codex personal")
+                    .replacingOccurrences(of: "ChatGPT personal", with: "Claude personal") : data
+            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(preview.utf8)) {
                 accept(IsolatedReply(request, value))
             }
             return
