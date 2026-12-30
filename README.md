@@ -143,3 +143,18 @@ configured extra usage. When the title says **Paid extra usage**, Claude’s
 percentage is the remaining paid allowance. **Review entire task** limits edits to the disposable
 checkout. Enable the conversation option to keep talking after the edit.
 Use `scripts/handoff-rehearsal stop` on the Mac to remove the demo rows.
+
+### Automated Handoff checks
+
+Run `scripts/check-handoff` on a development Mac with Little Herd rehearsal
+support, Xcode, XcodeGen and build-slot. Use `scripts/check-handoff mac`
+or `scripts/check-handoff phone` to run the two parts separately. Set
+`HANDOFF_SIMULATOR` to select a different installed iPhone simulator.
+
+The Mac tests pass synthetic letters through Underway and the installed
+Little Herd coordinator code in fresh processes with disposable Git checkouts.
+They verify the file contents, duplicate approval rejection and reopening
+after restart. The simulator taps through consent, cancellation, the edit
+receipt and a follow-up in each direction with in-memory replies.
+Both suites substitute provider responses. Neither sends messages to real
+agents, approves a live handoff or exercises physical-device iCloud delivery.

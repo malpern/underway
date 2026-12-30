@@ -290,3 +290,85 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testWholeTaskToCodexAndReply() throws {
+        try exerciseTaskAndChat(reverse: false)
+    }
+
+    @MainActor
+    func testWholeTaskToClaudeAndReply() throws {
+        try exerciseTaskAndChat(reverse: true)
+    }
+
+    @MainActor
+    private func exerciseTaskAndChat(reverse: Bool) throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW", "TASK_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
+        app.launch()
+        defer { app.terminate() }
+        let destination = reverse ? "Claude" : "Codex"
+        let offer = app.buttons["capacity-offer"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 15))
+        XCTAssertTrue(offer.label.contains("5%"))
+        offer.tap()
+        let review = app.buttons["Review entire task"]
+        if !review.isHittable { app.swipeUp() }
+        review.tap()
+        func toggle(_ id: String) {
+            let control = app.switches[id].firstMatch
+            if !control.exists || !control.isHittable { app.swipeUp() }
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        toggle("task-excerpt-0")
+        let submit = app.buttons["task-continue"]
+        if !submit.exists || !submit.isHittable { app.swipeUp() }
+        XCTAssertFalse(submit.isEnabled)
+        toggle("task-stopped")
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(submit.label, "Continue in \(destination)")
+        submit.tap()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        app.alerts.buttons["Hand off task"].tap()
+        if !app.staticTexts["Units.swift"].waitForExistence(timeout: 3) { app.swipeDown() }
+        XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
+        let receipt = XCTAttachment(screenshot: app.screenshot())
+        receipt.lifetime = .keepAlways
+        add(receipt)
+        app.buttons["Open conversation"].tap()
+        let title = destination + " · Units"
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Fixed conversion and coverage."].waitForExistence(timeout: 5))
+        app.navigationBars[title].buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertFalse(offer.exists)
+        app.buttons["Options"].tap()
+        app.buttons["Handoff conversations"].tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+        let field = app.descendants(matching: .any)["chat-note"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("How about three?")
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(app.staticTexts["Three kilograms is 3000 grams."].waitForExistence(timeout: 5))
+        let response = XCTAttachment(screenshot: app.screenshot())
+        response.lifetime = .keepAlways
+        add(response)
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}

@@ -486,6 +486,10 @@ final class Model {
         sendIsolated(request)
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private var sampleChats: [UUID: SuccessorChat] = [:]
+    #endif
+
     private func sendIsolated(_ request: IsolatedRequest) {
         stoppingTask = false
         taskProgress = nil
@@ -496,17 +500,38 @@ final class Model {
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
             if ProcessInfo.processInfo.environment["CONTINUITY_PREVIEW"] == "1",
                request.conversation == true || request.action == "respond" || request.action == "open" || request.action == "conversations" {
-                let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
-                let info = ConversationInfo(id: request.ticket ?? UUID(), revision: UUID(), provider: reverse ? "claude" : "codex",
-                    project: "Units", destination: reverse ? "Claude personal" : "Codex personal", session: request.session, updated: Date().timeIntervalSince1970)
                 var result = IsolatedResult(problem: "")
                 result.problem = nil
                 if request.action == "conversations" {
-                    result.conversations = recovered.values.compactMap { $0.1.result.chat?.info }
-                } else {
-                    var messages = ["Convert kilograms to grams.", "I will use a factor of 1000."]
-                    if let note = request.note { messages += [note, "Three kilograms is 3000 grams."] }
-                    result.chat = SuccessorChat(info: info, messages: messages, pending: false)
+                    result.conversations = sampleChats.values.map { $0.info }
+                } else if let id = request.ticket {
+                    let reverse = request.session.hasPrefix("codex:")
+                    let info = ConversationInfo(id: id, revision: UUID(), provider: reverse ? "claude" : "codex",
+                        project: "Units", destination: reverse ? "Claude personal" : "Codex personal",
+                        session: request.session, updated: Date().timeIntervalSince1970)
+                    switch request.action {
+                    case "takeover":
+                        guard request.stopped == true, request.indices == [0], request.excluded == [],
+                              request.window == "test", request.editDigest != nil, sampleChats[id] == nil else { return }
+                        let summary = "Fixed conversion and coverage."
+                        result.taskSummary = summary
+                        result.finished = true
+                        result.changed = ["Units.swift", "Checks.swift"]
+                        result.chatRef = info
+                        sampleChats[id] = SuccessorChat(info: info, messages: ["Fix grams and update tests.", summary], pending: false)
+                    case "continue":
+                        sampleChats[id] = SuccessorChat(info: info, messages: ["Convert kilograms to grams.", "I will use a factor of 1000."], pending: false)
+                        result.chat = sampleChats[id]
+                    case "open", "respond":
+                        guard let saved = sampleChats[id], saved.info.session == request.session else { return }
+                        if let note = request.note {
+                            guard request.offer == saved.info.revision else { return }
+                            sampleChats[id] = SuccessorChat(info: info,
+                                messages: saved.messages + [note, "Three kilograms is 3000 grams."], pending: false)
+                        }
+                        result.chat = sampleChats[id]
+                    default: return
+                    }
                 }
                 accept(IsolatedReply(request, result))
                 return
@@ -515,6 +540,8 @@ final class Model {
             if request.action == "takeover" {
                 guard request.excluded == [2], request.indices == [0], request.stopped == true else { return }
                 data = #"{"taskSummary":"Fixed conversion and coverage.","changed":["Units.swift","Checks.swift"],"finished":true}"#
+            } else if request.taskMode == true && supportsContinuity {
+                data = #"{"scope":"example","source":"Claude Max","destination":"ChatGPT personal","project":"Units","branch":"main","taskFiles":["Units.swift","Checks.swift"],"excerpts":["Request\nFix grams and update tests."]}"#
             } else if request.taskMode == true {
                 data = #"{"scope":"example","source":"Claude Max","destination":"ChatGPT personal","project":"Units","branch":"main","taskFiles":["Units.swift","Checks.swift","Extra.swift"],"excerpts":["Request\nFix grams and update tests."]}"#
             } else if request.action == "apply" {

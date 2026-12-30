@@ -1,0 +1,27 @@
+#!/bin/zsh
+# Keep the paired Mac check and iOS simulator suite independently runnable.
+set -euo pipefail
+cd ${0:A:h:h}
+mode=${1:-all}
+case "$mode" in
+    all|mac|phone) ;;
+    *) print -u2 'Usage: scripts/check-handoff [mac|phone]'; exit 2 ;;
+esac
+if command -v herd >/dev/null; then herd status || print -u2 'No advisory reading'; fi
+build-slot status
+if [[ "$mode" != phone ]]; then
+    herd_app="/Applications/Little Herd.app"
+    [[ -x "$herd_app/Contents/Resources/Placement/herd-isolated" ]] || {
+        print -u2 "Install Little Herd with rehearsal support first."; exit 1
+    }
+    codesign --verify --strict --deep "$herd_app"
+    TEST_HANDOFF_PAIR=1 nice -n 15 build-slot swift test --parallel --jobs 1
+fi
+if [[ "$mode" != mac ]]; then
+    (cd ios && xcodegen)
+    results=$(mktemp -d)
+    print "Simulator results in $results/Handoff.xcresult"
+    nice -n 15 build-slot xcodebuild test -project ios/Underway.xcodeproj -scheme Underway \
+        -destination "platform=iOS Simulator,name=${HANDOFF_SIMULATOR:-iPhone 18 Pro},OS=latest" \
+        -derivedDataPath "$results/Build" -resultBundlePath "$results/Handoff.xcresult" -jobs 1
+fi
