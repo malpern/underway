@@ -1,4 +1,5 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import Security
 
@@ -253,9 +254,32 @@ public struct IsolatedRequest: Codable, Sendable {
     public let ticket: UUID?
     public let indices: [Int]
     public let includeFile: Bool
+    public let stopped: Bool?
+    public let editDigest: String?
+    public let projectKey: String?
+    public let fileKey: String?
+
+    /// A separate, single-use grant. Never send a path or file bytes back to the Mac.
+    public init?(confirmingStopFor draft: IsolatedReply, at: Date) {
+        guard let edit = draft.result.edit, draft.result.answer != nil else { return nil }
+        id = UUID()
+        server = draft.server
+        session = draft.session
+        offer = draft.offer
+        issued = at.timeIntervalSince1970
+        action = "apply"
+        ticket = draft.id
+        indices = []
+        scope = edit.scope
+        stopped = true
+        includeFile = true
+        editDigest = edit.digest
+        projectKey = draft.result.projectKey
+        fileKey = draft.result.fileKey
+    }
 
     public init(server: UUID, session: String, offer: UUID, at: Date,
-                preview: IsolatedReply? = nil, indices: [Int] = [], includeFile: Bool = false) {
+                preview: IsolatedReply? = nil, indices: [Int] = [], includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil) {
         self.id = UUID()
         self.server = server
         self.session = session
@@ -266,10 +290,28 @@ public struct IsolatedRequest: Codable, Sendable {
         self.ticket = preview?.id
         self.indices = indices
         self.includeFile = includeFile
+        self.projectKey = preview?.result.projectKey ?? projectKey
+        self.fileKey = preview?.result.fileKey ?? fileKey
+        stopped = nil
+        editDigest = nil
     }
 
     public var name: String { "isolated-" + id.uuidString }
     public func letter() throws -> Letter { Letter(name, try JSONEncoder().encode(self)) }
+}
+
+public struct ReviewedEdit: Codable, Sendable {
+    public let file, before, after, project, source, destination, scope: String
+
+    public var digest: String {
+        var hash = SHA256()
+        for value in [file, before, after, project, source, destination, scope] {
+            hash.update(data: Data(String(value.utf8.count).utf8))
+            hash.update(data: Data([0]))
+            hash.update(data: Data(value.utf8))
+        }
+        return Data(hash.finalize()).base64EncodedString()
+    }
 }
 
 public struct IsolatedResult: Codable, Sendable {
@@ -279,6 +321,12 @@ public struct IsolatedResult: Codable, Sendable {
     public var excerpts: [String]?
     public var project: String?
     public var answer: String?
+    public var edit: ReviewedEdit?
+    public var projects: [String: String]?
+    public var files: [String: String]?
+    public var fileKey: String?
+    public var projectKey: String?
+    public var applied: String?
     public var problem: String?
     public init(problem: String) { self.problem = problem }
 }

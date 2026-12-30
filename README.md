@@ -77,5 +77,13 @@ accounts. Choose a request and any other safe excerpts to share, then tap
 **Request draft** for one tool-free response. You can include a small changed file
 for a proposed replacement. Check every selection for sensitive content.
 The receiving subscription may use extra usage. The draft stays separate.
-The original conversation keeps editing control. No files are applied.
+To edit a file, turn on **Preview a changed file** before review. Choose
+the registered personal project if asked, then select one request and the
+file. When the provider proposes a replacement, open **Review edit** and
+compare the current and proposed files. Stop the original agent, check for
+running jobs and unsaved changes, then confirm on the phone. **Apply reviewed
+edit** asks once more before replacing the file. Keep the original agent
+stopped. It can resume independently. The Mac verifies the edit and saves
+the original privately. Each additional edit needs a new review. Tests
+and external operations do not run automatically.
 If the task changes or consent expires, reopen Handoff for a new preview.

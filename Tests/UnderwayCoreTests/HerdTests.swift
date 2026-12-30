@@ -627,3 +627,56 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     let calls = await fake.counts
     #expect(calls == ["preview": 1, "continue": 1])
 }
+
+@Test @MainActor func onlyTheExactConfirmedDraftCanWriteOnce() async throws {
+    actor Broker {
+        var writes = 0
+        func run(_ request: IsolatedRequest) throws -> IsolatedResult {
+            let data: String
+            switch request.action {
+            case "preview": data = #"{"scope":"preview","excerpts":["Request\nFix","Source file units.py\nold"]}"#
+            case "continue":
+                data = #"{"answer":"Fix","edit":{"file":"units.py","before":"old","after":"new","project":"Units","source":"a","destination":"b","scope":"edit"}}"#
+            default:
+                writes += 1
+                data = #"{"applied":"units.py"}"#
+            }
+            return try JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8))
+        }
+    }
+    let broker = Broker()
+    let helper = IsolatedHelper { request, _ in try await broker.run(request) }
+    let handler = CheckpointRequests(clock: { start })
+    let key = "claude:" + UUID().uuidString, paths = [key: "/fixture"]
+    handler.refresh(paths, prompts: [:])
+    let offer = try #require(handler.offers[key])
+    func send(_ request: IsolatedRequest) async throws -> IsolatedReply? {
+        var letter = try request.letter()
+        letter.left = start
+        return await handler.isolated(letter, directories: paths, helper: helper)
+    }
+    let preview = try await send(IsolatedRequest(server: handler.server, session: key, offer: offer, at: start, includeFile: true))
+    let draft = try await send(IsolatedRequest(server: handler.server, session: key, offer: offer, at: start,
+                                                preview: preview, indices: [0, 1], includeFile: true))
+    let reply = try #require(draft)
+    func grant() throws -> IsolatedRequest {
+        try #require(IsolatedRequest(confirmingStopFor: reply, at: start))
+    }
+    let decoder = JSONDecoder()
+    for (field, value) in ["stopped": false as Any, "scope": "other", "editDigest": "other"] {
+        let data = try JSONEncoder().encode(grant())
+        var body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        body[field] = value
+        let forged = try decoder.decode(IsolatedRequest.self, from: JSONSerialization.data(withJSONObject: body))
+        let bad = try await send(forged)
+        #expect(bad?.result.applied == nil)
+    }
+    #expect(await broker.writes == 0)
+    let confirmation = try grant()
+    let applied = try await send(confirmation)
+    #expect(applied?.result.applied == "units.py")
+    let duplicate = try await send(confirmation)
+    let replay = try await send(grant())
+    #expect(duplicate == nil && replay?.result.applied == nil)
+    #expect(await broker.writes == 1)
+}

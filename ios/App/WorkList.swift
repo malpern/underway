@@ -200,13 +200,32 @@ struct WorkList: View {
             Section {
                 Text(pending.session != row.session ? "Another request is in progress." :
                      pending.action == "preview" ? "Checking accounts and preparing the preview…" :
+                     pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
                      "Waiting for the Mac and \(destination)…")
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let file = reply.result.applied {
+            Section("Edit applied") {
+                Label(file, systemImage: "checkmark.circle").foregroundStyle(.green)
+                Text("The Mac verified this edit from \(destination). Tests haven’t run. The original conversation is still available.")
+                Button("Review next change") {
+                    selected = []
+                    includeFile = true
+                    model.clearDraft()
+                }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let answer = reply.result.answer {
             Section("Saved draft from \(destination)") {
                 Text(verbatim: answer).textSelection(.enabled)
-                Text("No files changed. This draft is separate from your original conversation.").foregroundStyle(.secondary)
+                if let edit = reply.result.edit {
+                    NavigationLink("Review edit") {
+                        ConfirmEdit(model: model, reply: reply, edit: edit, task: row.title)
+                    }
+                    if let message = model.isolatedMessage { Text(verbatim: message) }
+                } else {
+                    Text("This draft is separate from your original conversation.").foregroundStyle(.secondary)
+                }
                 Button("Review current work") {
                     selected = []
                     includeFile = false
@@ -221,8 +240,34 @@ struct WorkList: View {
                 Text(verbatim: source + " → " + target)
                 Text("Check that this is personal work. Choose only the excerpts you want to share. Include at least one request.")
             }
+            if let projects = reply.result.projects, !projects.isEmpty {
+                Section("Choose the project for this task") {
+                    Text("Only choose a personal project that belongs to this conversation. The Mac will prepare a new preview.")
+                    ForEach(projects.keys.sorted(), id: \.self) { key in
+                        Button {
+                            selected = []
+                            includeFile = true
+                            model.isolated(row, includeFile: true, projectKey: key)
+                        } label: {
+                            Text(verbatim: projects[key] ?? "")
+                        }
+                    }
+                }
+            }
+            if let files = reply.result.files, files.count > 1 {
+                Section {
+                    Menu("Preview another file") {
+                        ForEach(files.keys.sorted(), id: \.self) { key in
+                            Button {
+                                selected = []
+                                model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, fileKey: key)
+                            } label: { Text(verbatim: files[key] ?? "") }
+                        }
+                    }
+                }
+            }
             Section("Share with \(destination)") {
-                if includeFile && !items.contains(where: { $0.hasPrefix("Source file ") }) {
+                if includeFile && reply.result.projects == nil && !items.contains(where: { $0.hasPrefix("Source file ") }) {
                     Text("No eligible changed file was found.").foregroundStyle(.secondary)
                 }
                 ForEach(items.indices, id: \.self) { index in
@@ -235,7 +280,7 @@ struct WorkList: View {
             }
             Section {
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
-                Text("One isolated response. Only checked text is shared. No tools or changes to the checkout. Subscription limits and extra usage may apply.")
+                Text("Only checked text is shared. The draft cannot change files. A proposed edit needs separate confirmation. Subscription limits and extra usage may apply.")
                 Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
                     .disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
                 Button("Keep working", role: .cancel) { handoff = nil }
@@ -245,8 +290,9 @@ struct WorkList: View {
                 Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 Toggle("Preview a changed file", isOn: $includeFile)
+                    .accessibilityIdentifier("preview-file")
                 if includeFile {
-                    Text("Also send one small, tracked source file to your phone if available in a registered project. Check it for sensitive data before sharing.")
+                    Text("Preview a small, changed source file or choose from registered projects on the Mac. Select that file in the preview to request an edit. Check it for sensitive data first.")
                 }
                 Button("Review handoff") {
                     selected = []
@@ -466,5 +512,59 @@ private struct Choice: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .contentShape(.rect)
+    }
+}
+
+private struct ConfirmEdit: View {
+    let model: Model
+    let reply: IsolatedReply
+    let edit: ReviewedEdit
+    let task: String
+    @State private var stopped = false
+    @State private var confirming = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                Text(verbatim: task).font(.headline)
+                Text(verbatim: edit.source + " → " + edit.destination)
+                Text(verbatim: edit.project + "/" + edit.file)
+            }
+            Section("Current file") { code(edit.before) }
+            Section("Proposed file") { code(edit.after) }
+            Section {
+                if model.canApply(reply) {
+                    Toggle("I stopped the original agent and checked that no other work is running here.", isOn: $stopped)
+                        .accessibilityIdentifier("source-stopped")
+                    Button("Apply reviewed edit") { confirming = true }
+                        .disabled(!stopped)
+                } else {
+                    Text("Wait for the original task to stop and resolve any pending questions. If your Mac or task changed, review again.")
+                }
+            } footer: {
+                Text("This replaces only the file shown. It doesn’t stop the original agent for you. Keep it paused until you finish. Each further edit needs approval.")
+            }
+        }
+        .navigationTitle("Review edit")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: model.canApply(reply)) { _, ready in
+            if !ready { stopped = false; confirming = false }
+        }
+        .alert("Replace this file?", isPresented: $confirming) {
+            Button("Replace file", role: .destructive) {
+                guard stopped else { return }
+                model.confirmStopAndApply(reply)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(verbatim: edit.project + "/" + edit.file + "\nThe Mac will recheck the task and save the original before replacing it.")
+        }
+    }
+
+    private func code(_ value: String) -> some View {
+        Text(verbatim: value).font(.system(.body, design: .monospaced))
+            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 }

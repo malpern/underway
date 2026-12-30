@@ -66,3 +66,57 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testApplyRequiresStopAndConfirmation() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "EDIT_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        app.launch()
+        defer { app.terminate() }
+        let group = app.buttons["paused-group"]
+        XCTAssertTrue(group.waitForExistence(timeout: 15))
+        group.tap()
+        app.buttons["Handoff"].firstMatch.tap()
+        let include = app.switches["preview-file"].firstMatch
+        XCTAssertTrue(include.waitForExistence(timeout: 5))
+        include.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["Review handoff"].tap()
+        let project = app.buttons["Units"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap()
+        let request = app.switches["excerpt-0"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 5))
+        request.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let file = app.switches["excerpt-1"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let proceed = app.buttons["Request draft from Codex"]
+        if !proceed.isHittable { app.swipeUp() }
+        proceed.tap()
+        app.buttons["Review edit"].firstMatch.tap()
+        let apply = app.buttons["Apply reviewed edit"]
+        let stopped = app.switches["source-stopped"].firstMatch
+        XCTAssertTrue(stopped.waitForExistence(timeout: 5))
+        XCTAssertFalse(apply.isEnabled)
+        if !stopped.isHittable { app.swipeUp() }
+        stopped.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(apply.isEnabled)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.lifetime = .keepAlways
+        add(capture)
+        apply.tap()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(stopped.exists)
+        apply.tap()
+        app.alerts.buttons["Replace file"].tap()
+        XCTAssertTrue(app.buttons["Review next change"].waitForExistence(timeout: 5))
+        #else
+        throw XCTSkip("Synthetic fixture only")
+        #endif
+    }
+}
