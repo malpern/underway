@@ -551,3 +551,29 @@ private actor SlowMail: Mailbox {
     row.line = "Waiting"
     #expect(row.request == nil)
 }
+
+@MainActor @Test func interruptedEditDeliverySurvivesRestartWithoutAnotherWrite() async throws {
+    actor Offline: Mailbox {
+        func news() -> [Letter] { [] }
+        func leave(_ letter: Letter) throws { throw URLError(.notConnectedToInternet) }
+        func remove(_ names: [String]) {}
+    }
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: home) }
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    let store = Store(folder: home.appending(path: "work", directoryHint: .isDirectory))
+    func link(_ mail: any Mailbox) -> PhoneLink {
+        PhoneLink(.init(team: "T", topic: "t"), board: Board(store: store, tell: { _ in }), store: store, mail: mail)
+    }
+    let request = IsolatedRequest(server: UUID(), session: "fixture", offer: UUID(), at: start)
+    let result = try JSONDecoder().decode(IsolatedResult.self, from: Data(#"{"applied":"units.py"}"#.utf8))
+    let reply = IsolatedReply(request, result)
+    await link(Offline()).deliverEdit(reply)
+    let online = FakeMail()
+    await link(online).look()
+    let received = await online.left[reply.name]?.read(IsolatedReply.self)
+    #expect(received?.result.applied == "units.py")
+    let again = FakeMail()
+    await link(again).look()
+    #expect(await again.left[reply.name] == nil)
+}

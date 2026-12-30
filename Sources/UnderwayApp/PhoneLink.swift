@@ -21,8 +21,15 @@ final class PhoneLink {
         var key: Key?
         var trialKey: Key?
     }
+    private struct Delivery: Codable {
+        let result: IsolatedReply
+        let expires: Date
+    }
+    private var deliveries: [String: Delivery] = [:]
+    private var delivering = false
     private struct Saved: Codable { var seal: String; var phone: PhoneCard; var chosen: Date?
-        var refused: String?, ended: String? }
+        var refused: String?, ended: String?
+        var results: [String: Delivery]? }
 
     private let setup: Setup
     private let board: Board
@@ -57,6 +64,7 @@ final class PhoneLink {
         file = store.folder.deletingLastPathComponent().appending(path: "phone.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
         seal = saved.flatMap { Seal(text: $0.seal) } ?? Seal()
+        deliveries = saved?.results ?? [:]
         if let saved { (phone, chosen, refused, endedCard) = (saved.phone, saved.chosen, saved.refused, saved.ended) }
         save()
     }
@@ -86,12 +94,35 @@ final class PhoneLink {
     // MARK: iCloud
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen, refused: refused, ended: endedCard)) else { return }
+        guard let data = try? JSONEncoder().encode(Saved(seal: seal.text, phone: phone, chosen: chosen, refused: refused, ended: endedCard, results: deliveries)) else { return }
         // Private from the first byte: it holds the key.
         let fresh = file.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: fresh)
         guard FileManager.default.createFile(atPath: fresh.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
         _ = rename(fresh.path, file.path)
+    }
+
+    // Only the write receipt survives a delivery failure. Never replay an approval.
+    func deliverEdit(_ reply: IsolatedReply) async {
+        guard reply.result.edit == nil, reply.result.excerpts == nil, reply.result.answer == nil,
+              reply.result.problem != nil || reply.result.applied != nil else { return }
+        deliveries[reply.name] = Delivery(result: reply, expires: Date() + 900)
+        save()
+        await flushEdits()
+    }
+
+    private func flushEdits() async {
+        guard !delivering, !deliveries.isEmpty else { return }
+        delivering = true
+        defer { delivering = false; save() }
+        for (name, entry) in deliveries {
+            if entry.expires <= Date() { deliveries[name] = nil; continue }
+            do {
+                try await mail.leave(entry.result.letter())
+                cleanup[name] = entry.expires
+                deliveries[name] = nil
+            } catch { phoneLog.error("Will retry delivery of the edit result.") }
+        }
     }
 
     /// Reads what the phone left. Run it when iCloud says something changed, and now and then in case it didn't.
@@ -102,6 +133,7 @@ final class PhoneLink {
         repeat {
             lookAgain = false
             do {
+                await flushEdits()
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
                     hear(letter, now)
@@ -136,6 +168,11 @@ final class PhoneLink {
                     Task { [weak self] in
                         guard let self, let reply = await board.checkpoints.isolated(
                             letter, directories: board.localProjects) else { return }
+                        if letter.read(IsolatedRequest.self)?.action == "apply" {
+                            await deliverEdit(reply)
+                            await share()
+                            return
+                        }
                         do {
                             try await mail.leave(reply.letter())
                             cleanup[reply.name] = Date() + 900

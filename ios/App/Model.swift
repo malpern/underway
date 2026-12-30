@@ -111,9 +111,9 @@ final class Model {
            letter.name == reply.name, let stamp = letter.left, (-5..<900).contains(Date().timeIntervalSince(stamp)) {
             if let request = isolatedPending, reply.matches(request) {
                 accept(reply)
-            } else if reply.result.answer != nil, let stored = UserDefaults.standard.data(forKey: "isolated.request"),
+            } else if let stored = UserDefaults.standard.data(forKey: "isolated.request"),
                       let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: stored),
-                      reply.matches(prior), prior.action == "continue" {
+                      reply.matches(prior), (prior.action == "continue" && reply.result.answer != nil) || prior.action == "apply" {
                 // Restore recent drafts on relaunch, never a preview or authorization.
                 if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
                     recovered[reply.session] = (stamp, reply)
@@ -306,14 +306,31 @@ final class Model {
 
     private func accept(_ reply: IsolatedReply) {
         isolatedPending = nil
-        if reply.result.answer != nil { recovered[reply.session] = (Date(), reply) }
+        if reply.result.answer != nil || reply.result.applied != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
             isolatedReply = reply
             isolatedMessage = reply.result.problem
         }
     }
 
-    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false) {
+    func canApply(_ reply: IsolatedReply) -> Bool {
+        reach == .fine && !isPartial && isolatedPending == nil && checkpoint == nil &&
+        isolatedReply?.id == reply.id && openSession == reply.session &&
+        desk?.checkpointServer == reply.server && desk?.checkpointOffers?[reply.session] == reply.offer &&
+        work.contains { $0.session == reply.session && $0.isYourTurn == true &&
+            $0.state == .working && $0.question == nil && $0.place == nil && $0.isCompacting != true }
+    }
+
+    func confirmStopAndApply(_ reply: IsolatedReply) {
+        guard canApply(reply), let request = IsolatedRequest(confirmingStopFor: reply, at: Date()) else {
+            isolatedMessage = "The task changed. Reopen Handoff before editing."
+            return
+        }
+        recovered[reply.session] = nil
+        sendIsolated(request)
+    }
+
+    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil) {
         guard let key = row.session, let server = desk?.checkpointServer,
               let offer = desk?.checkpointOffers?[key], reach == .fine,
               supportsIsolation, isolatedPending == nil, checkpoint == nil,
@@ -330,22 +347,37 @@ final class Model {
                   selected.contains(where: { items[$0].hasPrefix("Request\n") }) else { return }
         }
         let request = IsolatedRequest(server: server, session: key, offer: offer, at: Date(),
-                                      preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile)
+                                      preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile, projectKey: projectKey, fileKey: fileKey)
+        sendIsolated(request)
+    }
+
+    private func sendIsolated(_ request: IsolatedRequest) {
         isolatedPending = request
         isolatedReply = nil
         isolatedMessage = nil
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
-            let data = selected == nil ?
+            let data: String
+            if request.action == "apply" {
+                data = #"{"applied":"units.py"}"#
+            } else if request.action == "continue" && request.includeFile && request.indices == [0, 1] && ProcessInfo.processInfo.environment["EDIT_PREVIEW"] == "1" {
+                data = #"{"answer":"Correct the conversion.","edit":{"scope":"test","source":"Claude Max","destination":"ChatGPT personal","project":"Units","file":"units.py","before":"return n*100","after":"return n*1000"}}"#
+            } else if request.action == "preview" && request.includeFile && request.projectKey == nil {
+                data = #"{"scope":"test","source":"Claude Max","destination":"ChatGPT personal","projects":{"units":"Units"},"excerpts":["Request\nConvert units."]}"#
+            } else {
+                data = request.action == "preview" && request.includeFile ?
+                #"{"scope":"test","source":"Claude Max","destination":"ChatGPT personal","project":"Units","projectKey":"units","excerpts":["Request\nConvert units.","Source file units.py\nreturn n*100"]}"# :
+                request.action == "preview" ?
                 #"{"scope":"test","source":"Claude Max · Sample","destination":"ChatGPT personal · Sample","excerpts":["Request\nConvert kilograms to grams.","Response\nA conversion test failed."]}"# :
                 #"{"answer":"Proposed change: multiply kilograms by 1000."}"#
+            }
             if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8)) {
                 accept(IsolatedReply(request, value))
             }
             return
         }
         #endif
-        if selected != nil {
+        if request.action != "preview" {
             UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: "isolated.request")
         }
         Task {
@@ -380,6 +412,7 @@ final class Model {
             guard let (stamp, reply) = recovered[key], Date().timeIntervalSince(stamp) < 900 else { return nil }
             return reply
         }
+        isolatedMessage = isolatedReply?.result.problem
         checkpointMessage = nil
         presentedOffer = row.session.flatMap { desk?.checkpointOffers?[$0] }
         presentedServer = desk?.checkpointServer

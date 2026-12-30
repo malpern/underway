@@ -59,6 +59,7 @@ final class CheckpointRequests {
     private let coordinator: LocalCheckpoint
     private let clock: @Sendable () -> Date
     private var busy = false
+    private var edits: [UUID: (session: String, offer: UUID, edit: ReviewedEdit, expires: Date)] = [:]
     private var tickets: [UUID: (session: String, offer: UUID, scope: String, count: Int, expires: Date)] = [:]
 
     init(coordinator: LocalCheckpoint = .installed, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -129,6 +130,7 @@ extension CheckpointRequests {
         let now = clock()
         handled = handled.filter { $0.value > now }
         tickets = tickets.filter { $0.value.expires > now }
+        edits = edits.filter { $0.value.expires > now && offers[$0.value.session] == $0.value.offer }
         guard let request = letter.read(IsolatedRequest.self), request.name == letter.name,
               request.server == server, let left = letter.left,
               (-5..<45).contains(now.timeIntervalSince(left)),
@@ -142,6 +144,7 @@ extension CheckpointRequests {
             return refused("The Mac or task changed. Review again.")
         }
         guard !busy else { return refused("Another handoff is in progress.") }
+        if request.action != "apply" && (request.stopped != nil || request.editDigest != nil) { return nil }
         switch request.action {
         case "preview":
             guard request.ticket == nil, request.indices.isEmpty, request.scope == nil else { return nil }
@@ -152,6 +155,16 @@ extension CheckpointRequests {
                   request.indices.allSatisfy({ 0..<(grant.count) ~= $0 }) else {
                 return refused("This preview expired. Review again.")
             }
+            tickets = tickets.filter { $0.value.session != key }
+            edits = edits.filter { $0.value.session != key }
+        case "apply":
+            guard request.stopped == true, request.includeFile, request.indices.isEmpty,
+                  let id = request.ticket, let grant = edits[id], grant.session == key,
+                  grant.offer == request.offer, grant.edit.scope == request.scope,
+                  grant.edit.digest == request.editDigest else {
+                return refused("This change expired or no longer matches. Review current work.")
+            }
+            edits = edits.filter { $0.value.session != key }
             tickets = tickets.filter { $0.value.session != key }
             offers[key] = UUID()
         default: return nil
@@ -165,6 +178,10 @@ extension CheckpointRequests {
                     return refused("The task changed. Request a fresh preview.")
                 }
                 tickets[request.id] = (key, request.offer, scope, excerpts.count, clock() + 300)
+            }
+            if request.action == "continue", request.includeFile, let edit = result.edit,
+               result.answer != nil, offers[key] == request.offer, expiry > clock() {
+                edits[request.id] = (key, request.offer, edit, clock() + 300)
             }
             return IsolatedReply(request, result)
         } catch {
