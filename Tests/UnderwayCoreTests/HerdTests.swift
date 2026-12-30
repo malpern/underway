@@ -801,3 +801,15 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(board.phoneWork.isEmpty)
     #expect(board.localProjects.isEmpty)
 }
+
+@Test func onlyTheClaudeDestinationCanShowPaidHeadroom() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let trial = HandoffRehearsal(run: UUID(), started: start.timeIntervalSince1970)
+    let data = #"{"remaining":5,"alternate":80,"extraUsage":true,"validUntil":1800000100,"token":"demo"}"#
+    var offer = try JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
+    let rows = trial.rows(at: start, base: base).map { $0.0 }
+    let paid = rows.map { HandoffRehearsal.labeled($0, offer: offer).title }
+    #expect(paid == ["Demo · Claude → Codex", "Demo · Codex → Claude · Paid extra usage"])
+    offer.extraUsage = nil
+    #expect(rows.allSatisfy { HandoffRehearsal.labeled($0, offer: offer) == $0 })
+}

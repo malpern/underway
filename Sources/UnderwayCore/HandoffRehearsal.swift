@@ -22,6 +22,14 @@ public struct HandoffRehearsal: Decodable {
         }
     }
 
+    public static func labeled(_ sample: Work, offer: CapacityOffer?) -> Work {
+        var row = sample
+        if row.id.hasPrefix("codex:demo-"), offer?.extraUsage == true {
+            row.title += " · Paid extra usage"
+        }
+        return row
+    }
+
     public static func local() -> [(Work, String)] {
         let base = URL.homeDirectory.appending(path: "Library/Application Support/Handoff Rehearsal")
         let url = base.appending(path: "current.json")

@@ -96,9 +96,7 @@ final class Board {
     private(set) var samples: [Work] = []
     var phoneWork: [Work] {
         work + inbox.visible(samples, prompts: [:]).map { sample in
-            var row = sample
-            if lowCapacity[row.id]?.extraUsage == true { row.title += " · Paid extra usage" }
-            return row
+            HandoffRehearsal.labeled(sample, offer: lowCapacity[sample.id])
         }
     }
 
