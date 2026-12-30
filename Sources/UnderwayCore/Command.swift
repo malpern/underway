@@ -13,8 +13,8 @@ public struct Command: Sendable {
     public static let help = """
     underway: show progress on work, at the top of the screen.
 
-      underway start  "Pack fix" --steps "Build,Check,Merge,Install" [--agent Claude]
-      underway update "Pack fix" "test-full running" [--step Check]
+      underway start  "Pack fix" --steps "Build,Check,Merge,Install" [--agent Claude] [--eta-seconds 300]
+      underway update "Pack fix" "test-full running" [--step Check] [--eta-seconds 120]
       underway ask    "Pack fix" "Ask before turning the pack off?" \\
                       --why "This rule needs the same key as your Caps Lock pack." \\
                       --option "Ask first: one more click, nothing changes by surprise" \\
@@ -65,7 +65,7 @@ public struct Command: Sendable {
     private func perform(_ arguments: [String]) async throws -> Result {
         guard let verb = arguments.first, !["help", "--help", "-h"].contains(verb) else { return Result(output: Self.help, status: 0) }
         let allowed: [String: (words: ClosedRange<Int>, flags: Set<String>)] = [
-            "start": (1...2, ["--steps", "--agent"]), "update": (1...2, ["--step"]),
+            "start": (1...2, ["--steps", "--agent", "--eta-seconds"]), "update": (1...2, ["--step", "--eta-seconds"]),
             "ask": (2...2, ["--why", "--option", "--recommend", "--picture", "--timeout"]), "wait": (1...1, ["--timeout"]),
             "stuck": (2...2, []), "done": (2...2, []), "remove": (1...1, []), "list": (0...0, []),
         ]
@@ -91,13 +91,20 @@ public struct Command: Sendable {
             timeout = seconds
         }
 
+        var remaining: Int?
+        if let value = flags["--eta-seconds"] {
+            guard let seconds = Int(value), (0...86400).contains(seconds) else {
+                throw Store.Problem("--eta-seconds needs 1 to 86400 seconds remaining, or 0 to clear.")
+            }
+            remaining = seconds
+        }
         switch verb {
         case "start":
-            let work = try store.start(words[0], steps: list("--steps"), agent: flags["--agent"], line: words.count > 1 ? words[1] : "", session: session)
+            let work = try store.start(words[0], steps: list("--steps"), agent: flags["--agent"], line: words.count > 1 ? words[1] : "", session: session, remaining: remaining)
             return Result(output: work.id, status: 0)
         case "update":
-            guard words.count > 1 || flags["--step"] != nil else { throw Store.Problem("Say what is happening, or give --step.") }
-            try store.update(words[0], line: words.count > 1 ? words[1] : nil, step: flags["--step"])
+            guard words.count > 1 || flags["--step"] != nil || remaining != nil else { throw Store.Problem("Say what is happening, or give --step.") }
+            try store.update(words[0], line: words.count > 1 ? words[1] : nil, step: flags["--step"], remaining: remaining)
         case "ask":
             let asked = try store.ask(words[0], words[1], why: flags["--why"], options: options, recommended: flags["--recommend"],
                                       picture: flags["--picture"].map { URL(filePath: $0).absoluteURL })

@@ -168,3 +168,29 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testTimeFitsInTheExistingRow() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXL"] {
+            app.launchArguments = ["-UIPreferredContentSizeCategoryName", size]
+            app.launchEnvironment["UNDERWAY_PAUSE_PREVIEW"] = "1"
+            app.launchEnvironment["UNDERWAY_TIME_PREVIEW"] = "1"
+            app.launch()
+            let row = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "About 5 minutes left")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            XCTAssertTrue(row.isHittable)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.lifetime = .keepAlways
+            add(capture)
+            app.terminate()
+        }
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}

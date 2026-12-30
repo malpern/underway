@@ -437,6 +437,7 @@ private struct Opens: ButtonStyle {
 }
 
 private struct Row: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let work: Work
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -467,7 +468,9 @@ private struct Row: View {
                 }
                 Spacer(minLength: 0)
                 if !work.isPaused {
-                    Text(work.elapsed(at: now)).font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65)).fixedSize()
+                    Text(work.timeLabel(at: now, compact: textSize >= .xLarge))
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65))
+                        .fixedSize().accessibilityLabel(work.timeLabel(at: now, spoken: true))
                 }
             }
             .accessibilityElement(children: .combine)
