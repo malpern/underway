@@ -236,12 +236,12 @@ struct WorkList: View {
             Section {
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 Text("One isolated response. Only checked text is shared. No tools or changes to the checkout. Subscription limits and extra usage may apply.")
-                Button("Continue in \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
+                Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
                     .disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
                 Button("Keep working", role: .cancel) { handoff = nil }
             }
         } else {
-            Section("Continue with \(destination)") {
+            Section("Draft from \(destination)") {
                 Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 Toggle("Preview a changed file", isOn: $includeFile)

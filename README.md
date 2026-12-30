@@ -74,7 +74,7 @@ is partial. Older coordinators cannot confirm a checkpoint.
 For eligible desktop conversations, **Review handoff** on iPhone separately
 requests a private preview over iCloud. Verify the project and both personal
 accounts. Choose a request and any other safe excerpts to share, then tap
-**Continue** for one tool-free response. You can include a small changed file
+**Request draft** for one tool-free response. You can include a small changed file
 for a proposed replacement. Check every selection for sensitive content.
 The receiving subscription may use extra usage. The draft stays separate.
 The original conversation keeps editing control. No files are applied.

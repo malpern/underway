@@ -50,7 +50,7 @@ extension PauseTests {
         app.buttons["Review handoff"].tap()
         let request = app.switches["excerpt-0"].firstMatch
         XCTAssertTrue(request.waitForExistence(timeout: 5))
-        let proceed = app.buttons["Continue in Codex"]
+        let proceed = app.buttons["Request draft from Codex"]
         XCTAssertFalse(proceed.isEnabled)
         request.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         if !proceed.isHittable { app.swipeUp() }
