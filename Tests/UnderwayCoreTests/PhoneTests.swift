@@ -577,3 +577,19 @@ private actor SlowMail: Mailbox {
     await link(again).look()
     #expect(await again.left[reply.name] == nil)
 }
+
+@Test func aShortHandoffCanTakeAndReturnTheLiveActivity() throws {
+    var phone = paired()
+    let original = work("Build", at: start)
+    _ = phone.next([original], now: start)
+    phone.cardToken = "c"
+    let request = IsolatedRequest(operation: "takeover", server: UUID(), session: "claude:test", at: start)
+    let handoff = request.timedWork([try #require(request.timingGroup): 25])
+    let showing = phone.next([handoff, original], now: start + 5)
+    guard case .update(let card, _) = showing else { Issue.record("Handoff was delayed"); return }
+    #expect(card.estimatedFinish == start + 25)
+    #expect(phone.next([handoff, original], now: start + 6) == nil)
+    guard case .update(let next, _) = phone.next([original], now: start + 20)
+    else { Issue.record("Handoff was left on screen"); return }
+    #expect(next.id == original.id)
+}

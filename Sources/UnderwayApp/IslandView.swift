@@ -41,7 +41,9 @@ struct IslandView: View {
                         .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
                         .frame(height: layout.rest.height)
                 } else if let lead = board.lead {
-                    Rest(lead: lead, others: board.work.filter { $0.isRunning && $0.id != lead.id }.count, height: layout.rest.height)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Rest(lead: lead, now: context.date, height: layout.rest.height)
+                    }
                         .accessibilityAction { board.openByHand() }
                         .transition(arrival)
                 } else if board.isPartial {
@@ -117,7 +119,7 @@ private struct AppMenu: View {
 
 private struct Rest: View {
     let lead: Work
-    let others: Int
+    let now: Date
     let height: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -132,7 +134,7 @@ private struct Rest: View {
         .padding(.leading, 9).padding(.trailing, 12)
         .frame(height: height)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(lead.title), \(label)")
+        .accessibilityLabel("\(lead.title), \(lead.showsEstimate(at: now) ? lead.timeLabel(at: now, spoken: true) : label)")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -145,9 +147,8 @@ private struct Rest: View {
         case .working where lead.isCompacting == true: "Compacting…"
         case .working where lead.isPaused: "Paused"
         case .working where !lead.isRunning: "Your turn"
-        case .working where others > 0: "\(others + 1) running"
-        case .working where !lead.steps.isEmpty: "\(min(lead.step + 1, lead.steps.count)) of \(lead.steps.count)"
-        case .working: "Working"
+        case .working where lead.isSilent(at: now): "Quiet"
+        case .working: lead.timeLabel(at: now, compact: true)
         }
     }
 }

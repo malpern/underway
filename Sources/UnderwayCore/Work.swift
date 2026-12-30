@@ -164,14 +164,28 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    /// A finish date lets both screens count down without a message every tick.
+    public func showsEstimate(at now: Date) -> Bool {
+        isRunning && isCompacting != true && request == nil && !isSilent(at: now) && now >= started
+    }
+
+    public func forecast(at now: Date) -> Date? {
+        guard showsEstimate(at: now), let finish = estimatedFinish, finish > now,
+              finish.timeIntervalSince(now) <= 86400 else { return nil }
+        return finish
+    }
+
     public func timeLabel(at now: Date, compact: Bool = false, spoken: Bool = false) -> String {
-        guard isRunning, isCompacting != true, request == nil, !isSilent(at: now),
-              let finish = estimatedFinish, finish > now, now >= started,
-              finish.timeIntervalSince(now) <= 86400 else { return elapsed(at: now) }
+        if state == .done { return elapsed(at: now) }
+        guard showsEstimate(at: now) else { return "" }
+        guard let finish = forecast(at: now) else {
+            return spoken ? "Estimating time remaining" : compact ? "…" : "Estimating…"
+        }
         let seconds = finish.timeIntervalSince(now)
         let suffix = compact ? "" : " left"
-        if seconds < 60 { return spoken ? "Less than a minute left" : "<1m" + suffix }
+        if seconds < 60 {
+            let count = Int(ceil(seconds))
+            return spoken ? "About \(count) \(count == 1 ? "second" : "seconds") left" : "~\(count)s" + suffix
+        }
         let minutes = Int(ceil(seconds / 60))
         if minutes < 60 {
             return spoken ? "About \(minutes) \(minutes == 1 ? "minute" : "minutes") left" : "~\(minutes)m" + suffix

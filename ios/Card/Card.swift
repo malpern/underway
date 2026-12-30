@@ -21,13 +21,17 @@ struct UnderwayCard: Widget {
             } compactLeading: {
                 if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil, isPaused: card.isPaused == true).padding(.leading, 1) }
             } compactTrailing: {
-                if let card {
+                if let card, card.hasClock && !context.isStale {
+                    CardCountdown(card: card, size: .compact)
+                } else if let card {
                     Text(card.short).font(.system(size: 14, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(card.state == .needsYou || card.state == .stuck ? Tint.amber : .white)
                         .accessibilityLabel("\(card.title), \(card.request?.rawValue ?? card.short)")
                 }
             } minimal: {
-                if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil, isPaused: card.isPaused == true).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.request?.rawValue ?? card.short)") }
+                if let card, card.hasClock && !context.isStale {
+                    CardCountdown(card: card, size: .minimal)
+                } else if let card { Mark(state: card.state, steps: card.steps.count, step: card.step, size: 22, isYourTurn: card.isYourTurn == true, isApproval: card.approvalDetail != nil, isPaused: card.isPaused == true).accessibilityHidden(false).accessibilityLabel("\(card.title), \(card.request?.rawValue ?? card.short)") }
             }
             .widgetURL(card?.tap)
             .keylineTint(card?.state == .needsYou ? Tint.amber : nil)
@@ -57,7 +61,6 @@ extension Card {
 private struct Face: View {
     let card: Card?
     let isStale: Bool
-    @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
         if let card {
@@ -107,8 +110,8 @@ private struct Face: View {
     }
 
     @ViewBuilder private func time(_ card: Card) -> some View {
-        if let took = card.took { Text(took) } else if !isDimmed, !isStale, card.state == .working, card.isYourTurn != true {
-            Text(card.started, style: .timer).multilineTextAlignment(.trailing).frame(width: 64, alignment: .trailing)
+        if let took = card.took { Text(took) } else if !isStale && card.hasClock {
+            CardCountdown(card: card, size: .full)
         }
     }
 

@@ -65,3 +65,39 @@ struct StepBar: View {
         .accessibilityLabel("Step \(min(step + 1, steps.count)) of \(steps.count)\(steps.indices.contains(step) ? ", \(steps[step])" : "")")
     }
 }
+
+extension Card {
+    var hasClock: Bool {
+        state == .working && request == nil && isPaused != true && isYourTurn != true &&
+            isCompacting != true && (estimatedFinish != nil || estimating == true)
+    }
+}
+
+/// The system drives this interval even while Underway is suspended. It stops at zero.
+struct CardCountdown: View {
+    enum Size { case full, compact, minimal }
+    let card: Card
+    let size: Size
+
+    var body: some View {
+        if let end = card.estimatedFinish, end > Date(), end > card.started {
+            let hours = end.timeIntervalSinceNow >= 3600
+            Group {
+                if size == .minimal {
+                    Text(timerInterval: card.started...end, countsDown: true, showsHours: hours)
+                } else {
+                    Text("~\(timerInterval: card.started...end, countsDown: true, showsHours: hours)")
+                }
+            }
+            .multilineTextAlignment(size == .minimal ? .center : .trailing)
+            .frame(width: size == .minimal ? 34 : hours ? 70 : 54)
+            .accessibilityLabel("Estimated time remaining for \(card.title)")
+            .accessibilityValue(Text(timerInterval: card.started...end, countsDown: true, showsHours: hours))
+            .font(.system(size: size == .minimal ? 11 : size == .compact ? 13 : 15, weight: .medium))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.62)
+        } else {
+            Text(size == .full ? "Estimating…" : "…").font(.caption).lineLimit(1)
+                .accessibilityLabel("Estimating time remaining for \(card.title)")
+        }
+    }
+}

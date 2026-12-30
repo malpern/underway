@@ -21,7 +21,7 @@ struct WorkList: View {
             List {
                 if model.isolatedPending?.action == "takeover" {
                     Section("Task handoff") {
-                        Text(model.taskProgress ?? "Waiting for Mac confirmation…")
+                        HandoffStatus(model: model, message: model.taskProgress ?? "Waiting for Mac confirmation…")
                         Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
                     }
                 }
@@ -269,16 +269,12 @@ struct WorkList: View {
         let destination = row.provider == .claude ? "Codex" : "Claude"
         if let pending = model.isolatedPending, !["respond","open","recover","conversations"].contains(pending.action) {
             Section {
-                Text(pending.session != row.session ? "Another request is in progress." :
+                HandoffStatus(model: model, message: pending.session != row.session ? "Another request is in progress." :
                      ["keep","wait"].contains(pending.action) ? "Saving your choice…" :
                      pending.action == "takeover" ? (model.taskProgress ?? "Waiting for the Mac to accept the task…") :
                      pending.action == "preview" ? "Waiting for the Mac to return the preview…" :
                      pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
                      "Waiting for the Mac and \(destination)…")
-                if pending.session == row.session && pending.action == "preview" {
-                    Text(Date(timeIntervalSince1970: pending.issued), style: .timer)
-                        .monospacedDigit().foregroundStyle(.secondary).accessibilityLabel("Time waiting for preview")
-                }
                 if pending.session == row.session && pending.action == "takeover" {
                     Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
                     Text("Stopping preserves changes already applied.")
@@ -528,6 +524,26 @@ private struct Nothing: View {
     }
 }
 
+private struct HandoffStatus: View {
+    let model: Model
+    let message: String
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: message)
+            if let work = model.pendingEstimate {
+                Spacer(minLength: 0)
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    Text(work.timeLabel(at: tick.date, compact: size >= .xLarge))
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        .fixedSize().accessibilityLabel(work.timeLabel(at: tick.date, spoken: true))
+                }
+            }
+        }
+    }
+}
+
 private struct Opens: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.contentShape(.rect).opacity(configuration.isPressed ? 0.55 : 1).animation(.easeOut(duration: 0.1), value: configuration.isPressed)
@@ -545,7 +561,6 @@ private struct Row: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(work.approvalDetail ?? work.subtitle(at: context.date))
                         Spacer(minLength: 0)
-                        Text(work.elapsed(at: context.date)).monospacedDigit().foregroundStyle(.secondary)
                     }.font(.subheadline)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -565,7 +580,7 @@ private struct Row: View {
                     Text(work.subtitle(at: now)).font(.subheadline).foregroundStyle(.white.opacity(work.state == .working ? 0.65 : 0.92))
                 }
                 Spacer(minLength: 0)
-                if !work.isPaused {
+                if work.showsEstimate(at: now) || work.state == .done {
                     Text(work.timeLabel(at: now, compact: textSize >= .xLarge))
                         .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.65))
                         .fixedSize().accessibilityLabel(work.timeLabel(at: now, spoken: true))

@@ -171,6 +171,25 @@ extension PauseTests {
 
 extension PauseTests {
     @MainActor
+    func testHandoffTimeUsesThePendingTask() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "HANDOFF_TIME_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["Waiting for Codex · Step 1"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["About 2 minutes left"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+
+    @MainActor
     func testTimeFitsInTheExistingRow() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

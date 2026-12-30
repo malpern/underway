@@ -35,6 +35,8 @@ public struct Card: Codable, Hashable, Sendable {
     public var steps: [String]
     public var step: Int
     public var state: Work.State
+    public var estimatedFinish: Date?
+    public var estimating: Bool?
     public var started: Date
     /// Set once it is finished.
     public var took: String?
@@ -66,6 +68,8 @@ public struct Card: Codable, Hashable, Sendable {
         step = lead.step
         state = lead.state
         started = lead.started
+        estimatedFinish = lead.forecast(at: now)
+        estimating = lead.showsEstimate(at: now) && estimatedFinish == nil ? true : nil
         took = lead.state == .done ? lead.elapsed(at: now) : nil
         // Said as "more running", so only what runs is counted.
         others = live.filter { $0.isRunning && $0.id != lead.id }.count
@@ -200,6 +204,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
 
     /// The work on the card first, unless its time is up or something the person should know at once goes before it.
     private func held(_ work: [Work], now: Date) -> [Work] {
+        if work.first?.id.hasPrefix("handoff:") == true { return work }
         guard let leadSince, now.timeIntervalSince(leadSince) < Self.hold, work.first?.state == .working,
               let place = work.firstIndex(where: { $0.id == lead }) else { return work }
         var work = work
@@ -221,6 +226,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     public mutating func next(_ work: [Work], now: Date, inboxChanged: Bool = false) -> Push? {
         guard startToken != nil, !isHidden(at: now) else { return nil }
         let card = Card(held(work, now: now), now: now)
+        let leavingHandoff = sent?.id.hasPrefix("handoff:") == true && card?.id != sent?.id
         let isResting = card?.isAllDone ?? true
         restingSince = isResting ? restingSince ?? now : nil
         guard let started else {
@@ -236,16 +242,18 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         }
         let rested = restingSince.map { now.timeIntervalSince($0) } ?? 0
         if now.timeIntervalSince(started) > Self.life || rested >= Self.afterDone
-            || (card == nil && (inboxChanged || rested >= Self.afterEmpty || sent?.state == .needsYou || sent?.state == .stuck)) {
+            || (card == nil && (leavingHandoff || inboxChanged || rested >= Self.afterEmpty || sent?.state == .needsYou || sent?.state == .stuck)) {
             isEnding = true
             return .end
         }
         guard let card, card != sent else { return nil }
         let requestChanged = card.request != sent?.request || card.approvalDetail != sent?.approvalDetail ||
             (card.request != nil && card.id != sent?.id)
-        let soon = card.isPaused != sent?.isPaused || inboxChanged || requestChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
-        guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
-        guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
+        let soon = leavingHandoff || card.isPaused != sent?.isPaused || inboxChanged || requestChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
+        let enteringHandoff = card.id.hasPrefix("handoff:") && card.id != sent?.id
+        guard soon || enteringHandoff || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
+        // Leave room to restore the prior card and still protect decision updates.
+        guard soon || channel == nil || left(at: now) >= Self.reserve + (enteringHandoff ? 2 : 0) else { return nil }
         (left, leftAt) = (max(0, left(at: now) - 1), now)
         show(card, now: now)
         return .update(card, soon: soon)
