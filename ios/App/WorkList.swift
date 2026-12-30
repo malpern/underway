@@ -665,7 +665,7 @@ private struct TaskConsent: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Share \(selected.count) excerpts and allow changes across \(files.count - excluded.count) files and new source files without further approval. Keep the original agent stopped.")
+                    Text("Share the selected text and allow edits to included files and new source files without further approval. Keep the original agent stopped.")
                 }
         }.onChange(of: model.canApply(reply)) { _, allowed in
             if !allowed { stopped = false }
