@@ -147,7 +147,7 @@ extension PauseTests {
             control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         }
         toggle("task-file-2")
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["Included files"].buttons["BackButton"].tap()
         toggle("task-excerpt-0")
         let proceed = app.buttons["task-continue"]
         if !proceed.isHittable { app.swipeUp() }
