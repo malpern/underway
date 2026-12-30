@@ -105,6 +105,10 @@ The original desktop chat stays intact. A new chat is also optional when
 authorizing a whole task. If interrupted, reopen and check the latest reply
 before sending another message.
 
+While a Handoff offer is available or a task transfer is running, the Mac
+checks iCloud on its 15-second cycle even if a push notification is delayed.
+The original 45-second request deadline still applies.
+
 For eligible desktop conversations, open **Handoff → Review entire task**
 on iPhone. Choose the registered personal project if asked. Check both
 accounts and the branch. Review the included filenames and exclude anything
