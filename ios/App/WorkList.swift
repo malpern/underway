@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var permissions: Work?
     @State private var showingRecent = false
     @State private var isCheckingStatus = false
     @Environment(\.scenePhase) private var phase
@@ -39,6 +40,14 @@ struct WorkList: View {
                                         .accessibilityLabel("Dismiss alert for \(work.title)")
                                     }
                                 }
+                            }
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            if work.provider != nil {
+                                Button("Permissions", systemImage: "shield") {
+                                    model.checkMode(work)
+                                    permissions = work
+                                }.tint(.blue)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -88,6 +97,9 @@ struct WorkList: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
         .alert(model.note?.title ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) {} message: { Text(model.note?.text ?? "") }
         .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
+        .sheet(item: $permissions) { row in
+            PermissionSheet(model: model, row: row)
+        }
         .sheet(isPresented: $showingRecent) {
             NavigationStack {
                 List {

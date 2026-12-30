@@ -11,6 +11,8 @@ public struct Desk: Codable, Equatable, Sendable {
     public var work: [Work]
     /// Missing on Macs that only support dismissing blocked alerts.
     public var inbox: Inbox?
+    public var modeServer: UUID?
+    public var modeReply: ModeReply?
     public var prompts: [String: Date]?
     public var isHidden: Bool
     /// Little Herd has stopped answering, so only what agents report is here.

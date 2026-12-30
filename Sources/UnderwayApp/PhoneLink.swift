@@ -37,6 +37,7 @@ final class PhoneLink {
     private var endedCard: String?
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
+    private let permissions = ThreadPermissions(control: CodexControl())
     private var pendingChanges: [String: Dismissal] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
@@ -112,6 +113,10 @@ final class PhoneLink {
                     try board.apply(Array(pendingChanges.values))
                     consumed.append(contentsOf: pendingChanges.keys)
                 }
+                for letter in letters where letter.name.hasPrefix("mode-") {
+                    await permissions.handle(letter, local: board.localCodex)
+                    consumed.append(letter.name)
+                }
                 for (name, block) in pendingDismissals {
                     do {
                         try store.dismiss(block)
@@ -149,6 +154,8 @@ final class PhoneLink {
     private func share() async {
         var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
+        desk.modeServer = permissions.server
+        desk.modeReply = permissions.reply
         desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }
         guard !isSharing, desk != shared, shared.map({ !desk.isSmallNews(after: $0) }) ?? true || Date().timeIntervalSince(sharedAt) > 30, let body = try? JSONEncoder().encode(desk) else { return }
         isSharing = true

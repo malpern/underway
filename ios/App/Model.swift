@@ -30,7 +30,7 @@ final class Model {
         while !Task.isCancelled {
             await look()
             refresh()
-            try? await Task.sleep(for: .seconds(sending == nil ? 3 : 1))
+            try? await Task.sleep(for: .seconds(sending == nil && modeRequest == nil ? 3 : 1))
         }
         await telling
     }
@@ -111,6 +111,19 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
+        if let request = modeRequest {
+            if request.server != desk.modeServer || !desk.work.contains(where: { $0.session == request.session }) {
+                modeUnavailable()
+            } else if let reply = desk.modeReply, reply.request == request.id, reply.session == request.session {
+                modeRequest = nil
+                if reply.mode == nil || reply.expires <= Date() || (request.change != nil && request.change?.mode != reply.mode) {
+                    modeUnavailable(changing: request.change != nil)
+                } else {
+                    modeResult = reply
+                    modeMessage = request.change == nil ? nil : "Verified for the next turn."
+                }
+            }
+        }
         if let inbox = desk.inbox {
             pending.removeAll { inbox.acknowledges($0) }
         }
@@ -194,6 +207,58 @@ final class Model {
             try? await Task.sleep(for: .seconds(15))
             if sending?.question == question { isWaitingForMac = true }
         }
+    }
+
+    // MARK: Per-thread permissions
+
+    private(set) var modeRequest: ModeRequest?
+    private(set) var modeResult: ModeReply?
+    private(set) var modeMessage: String?
+
+    func checkMode(_ row: Work) {
+        modeResult = nil
+        modeMessage = nil
+        modeRequest = nil
+        guard row.provider == .codex, row.place == nil, let session = row.session,
+              let server = desk?.modeServer, reach == .fine else { return }
+        sendMode(ModeRequest(server: server, session: session, date: Date()))
+    }
+
+    func chooseMode(_ mode: ThreadMode, for row: Work, offer: UUID) {
+        guard modeRequest == nil, let result = modeResult, result.offer == offer,
+              result.session == row.session, row.provider == .codex,
+              result.mode != nil, result.mode != mode, result.expires > Date(),
+              let server = desk?.modeServer, reach == .fine,
+              work.contains(where: { $0.session == row.session && $0.id == row.id }) else {
+            modeUnavailable()
+            return
+        }
+        sendMode(ModeRequest(server: server, session: result.session, date: Date(), change: .init(offer: offer, mode: mode)))
+    }
+
+    private func sendMode(_ request: ModeRequest) {
+        modeRequest = request
+        modeMessage = nil
+        modeResult = nil
+        Task {
+            do {
+                try await cloud.leave(request.letter())
+            } catch {
+                if modeRequest?.id == request.id { modeUnavailable() }
+            }
+        }
+        // A stalled CloudKit upload cannot lock the sheet indefinitely.
+        Task {
+            try? await Task.sleep(for: .seconds(request.change == nil ? 15 : 48))
+            if modeRequest?.id == request.id { modeUnavailable() }
+        }
+    }
+
+    private func modeUnavailable(changing: Bool = false) {
+        let attempted = changing || modeRequest?.change != nil
+        modeRequest = nil
+        modeResult = nil
+        modeMessage = attempted ? "Couldn’t verify the change. Check this conversation in ChatGPT." : nil
     }
 
     // MARK: Opening a conversation

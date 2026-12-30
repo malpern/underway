@@ -15,7 +15,7 @@ targets:
   UnderwayPhone:
     type: application
     platform: iOS
-    sources: [App, Shared, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayCore/Health.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
+    sources: [App, Shared, { path: ../Sources/UnderwayCore/Permissions.swift }, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayCore/Health.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
     dependencies: [{ target: UnderwayCard }]
     info:
       path: App/Info.generated.plist
@@ -43,7 +43,7 @@ targets:
   UnderwayCard:
     type: app-extension
     platform: iOS
-    sources: [Card, Shared, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayApp/Look.swift }]
+    sources: [Card, Shared, { path: ../Sources/UnderwayCore/Permissions.swift }, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayApp/Look.swift }]
     info:
       path: Card/Info.generated.plist
       properties:

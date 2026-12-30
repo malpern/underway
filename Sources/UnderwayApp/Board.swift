@@ -55,6 +55,12 @@ final class Board {
         AccessibilityNotification.Announcement("\(news.title) \(said). \(news.subtitle(at: Date()))").post()
     }
 
+    var localCodex: Set<String> {
+        guard !isPartial else { return [] }
+        let visible = Set(work.compactMap(\.session))
+        return Set(seen.filter { $0.provider == .codex && $0.place == nil && visible.contains($0.id) }.map(\.id))
+    }
+
     var lead: Work? { work.first }
     var shown: [Work] { announced.map { id in work.filter { $0.id == id } } ?? work }
 
