@@ -773,3 +773,43 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     try await send(handler.server)
     #expect(await log.count == 1)
 }
+
+@Test func rehearsalUsesOnlyItsTwoPrivateFoldersAndExpires() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let key = UUID()
+    let sample = HandoffRehearsal(run: key, started: start.timeIntervalSince1970)
+    let pairs = sample.rows(at: start, base: base)
+    #expect(pairs.map { $0.0.session } == ["claude:demo-", "codex:demo-"].map { $0 + key.uuidString.lowercased() })
+    #expect(pairs.allSatisfy { !$0.0.isRunning && $0.0.isYourTurn == true && $0.0.provider != nil })
+    #expect(pairs.map { $0.1 } == ["Codex","Claude"].map { base.path + "/" + key.uuidString.lowercased() + "/Demo to " + $0 })
+    #expect(sample.rows(at: start - 1, base: base).isEmpty)
+    #expect(sample.rows(at: start + 86400, base: base).isEmpty)
+}
+
+@MainActor @Test func samplesArePhoneOnlyAndDisappearOnStop() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let board = Board(store: Store(folder: folder), tell: { _ in })
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: []), now: Date())
+    let trial = HandoffRehearsal(run: UUID(), started: start.timeIntervalSince1970)
+    board.see(watch, rehearsals: trial.rows(at: start, base: folder))
+    #expect(board.work.isEmpty)
+    #expect(board.phoneWork.count == 2)
+    #expect(board.localProjects.count == 2)
+    board.see(watch)
+    #expect(board.phoneWork.isEmpty)
+    #expect(board.localProjects.isEmpty)
+}
+
+@Test func onlyTheClaudeDestinationCanShowPaidHeadroom() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let trial = HandoffRehearsal(run: UUID(), started: start.timeIntervalSince1970)
+    let data = #"{"remaining":5,"alternate":80,"extraUsage":true,"validUntil":1800000100,"token":"demo"}"#
+    var offer = try JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
+    let rows = trial.rows(at: start, base: base).map { $0.0 }
+    let paid = rows.map { HandoffRehearsal.labeled($0, offer: offer).title }
+    #expect(paid == ["Demo · Claude → Codex", "Demo · Codex → Claude · Paid extra usage"])
+    offer.extraUsage = nil
+    #expect(rows.allSatisfy { HandoffRehearsal.labeled($0, offer: offer) == $0 })
+}

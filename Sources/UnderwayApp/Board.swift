@@ -93,9 +93,16 @@ final class Board {
     func clearOffer(_ request: IsolatedRequest) {
         if (request.window ?? request.scope) == lowCapacity[request.session]?.token { lowCapacity[request.session] = nil }
     }
+    private(set) var samples: [Work] = []
+    var phoneWork: [Work] {
+        work + inbox.visible(samples, prompts: [:]).map { sample in
+            HandoffRehearsal.labeled(sample, offer: lowCapacity[sample.id])
+        }
+    }
+
     var localProjects: [String: String] {
         guard !isPartial else { return [:] }
-        let eligible = Set(work.filter { $0.state == .working && $0.place == nil && $0.isCompacting != true &&
+        let eligible = Set(phoneWork.filter { $0.state == .working && $0.place == nil && $0.isCompacting != true &&
             $0.question == nil && $0.provider != nil }.compactMap(\.session))
         return directories.filter { eligible.contains($0.key) }
     }
@@ -221,8 +228,15 @@ final class Board {
 
     @ObservationIgnored private var paused: [Work]?
 
-    func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+    func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:], rehearsals: [(Work, String)] = []) {
         directories = herd.localDirectories
+        let trials = rehearsals.filter { directories[$0.0.id] == nil }
+        let next = trials.map { $0.0 }
+        if next != samples {
+            samples = next
+            lastScan = .distantPast
+        }
+        for (row, path) in trials { directories[row.id] = path }
         checkpoints.refresh(directories, prompts: herd.prompts)
         retired = herd.retired
         inactive = herd.inactive
