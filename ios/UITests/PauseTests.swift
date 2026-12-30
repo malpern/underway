@@ -194,3 +194,45 @@ extension PauseTests {
         #endif
     }
 }
+
+extension PauseTests {
+    @MainActor
+    func testOfferToConversation() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW"] {
+            app.launchEnvironment[key] = "1"
+        }
+        app.launch()
+        defer { app.terminate() }
+        func capture() {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let offer = app.buttons["capacity-offer"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 15))
+        capture()
+        offer.tap()
+        app.buttons["Review conversation"].tap()
+        let excerpt = app.switches["excerpt-0"].firstMatch
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
+        let proceed = app.buttons["start-chat"]
+        excerpt.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if !proceed.exists || !proceed.isHittable { app.swipeUp() }
+        proceed.tap()
+        if !app.buttons["Open conversation"].waitForExistence(timeout: 3) { app.swipeDown() }
+        app.buttons["Open conversation"].tap()
+        let field = app.descendants(matching: .any)["chat-note"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("How about three?")
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(app.staticTexts["Three kilograms is 3000 grams."].waitForExistence(timeout: 5))
+        capture()
+        #else
+        throw XCTSkip("Simulator fixtures only")
+        #endif
+    }
+}

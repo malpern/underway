@@ -100,6 +100,12 @@ final class CheckpointRequests {
 struct IsolatedHelper: Sendable {
     let run: @Sendable (IsolatedRequest, String) async throws -> IsolatedResult
     static let executable = URL(filePath: "/Applications/Little Herd.app/Contents/Resources/Placement/herd-isolated")
+    static var supportsContinuity: Bool {
+        guard FileManager.default.isExecutableFile(atPath: executable.path),
+              let version = Bundle(path: "/Applications/Little Herd.app")?.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        else { return false }
+        return (Int(version) ?? 0) >= 120
+    }
     static let installed = IsolatedHelper { request, path in
         try await Task.detached(priority: .utility) {
             let process = Process(), output = Pipe(), input = Pipe()
@@ -152,6 +158,18 @@ extension CheckpointRequests {
             return nil
         }
         func refused(_ text: String) -> IsolatedReply { IsolatedReply(request, .init(problem: text)) }
+        if ["conversations", "open", "recover", "respond"].contains(request.action) {
+            guard !busy, !request.includeFile, request.indices.isEmpty, request.stopped == nil,
+                  request.action == "conversations" || request.ticket != nil,
+                  request.action != "respond" || (1...1800).contains(request.note?.utf8.count ?? 0)
+            else { return refused("Another request is running or the conversation changed.") }
+            busy = true
+            defer { busy = false }
+            do {
+                let result = try await helper.run(request, URL.homeDirectory.path)
+                return IsolatedReply(request, result)
+            } catch { return refused("The Mac could not verify the conversation. Reopen it before sending again.") }
+        }
         let key = request.session
         guard expiry > now, offers[key] == request.offer, let path = directories[key],
               path.hasPrefix("/"), mapping[key]?.hasPrefix(path + "\0") == true else {
@@ -160,6 +178,8 @@ extension CheckpointRequests {
         guard !busy else { return refused("Another handoff is in progress.") }
         if request.action != "apply" && request.action != "takeover" && (request.stopped != nil || request.editDigest != nil) { return nil }
         switch request.action {
+        case "keep", "wait":
+            guard request.scope != nil else { return nil }
         case "preview":
             guard request.ticket == nil, request.indices.isEmpty, request.scope == nil else { return nil }
         case "takeover":

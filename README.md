@@ -83,6 +83,22 @@ leading swipe or context menu. Preparing a checkpoint asks Little Herd to
 save Git metadata on the Mac. The phone receives counts only. The checkpoint
 is partial. Older coordinators cannot confirm a checkpoint.
 
+With a recent Little Herd and Underway running on the Mac, **Handoff available**
+appears for eligible personal desktop tasks at 5% subscription capacity or
+less when the other verified subscription has more room. The check runs
+about every two minutes. A waiting task close to reset may stay quiet.
+Keep working or wait for reset to dismiss that offer. To turn off automatic
+preparation, run `herd handoff automatic off` on the Mac.
+
+On iPhone, choose **Review conversation**, check the request and any other
+excerpts to share, then **Continue** and **Open conversation**. Return via
+**Handoff conversations** in the menu. The Mac retains the new Underway
+conversation for seven days after the last reply. It needs to be online.
+Replies use the chosen provider without tools. They cannot edit the checkout.
+The original desktop chat stays intact. A new chat is also optional when
+authorizing a whole task. If interrupted, reopen and check the latest reply
+before sending another message.
+
 For eligible desktop conversations, open **Handoff → Review entire task**
 on iPhone. Choose the registered personal project if asked. Check both
 accounts and the branch. Review the included filenames and exclude anything

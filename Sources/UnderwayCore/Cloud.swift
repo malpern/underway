@@ -16,6 +16,8 @@ public struct Desk: Codable, Equatable, Sendable {
     public var checkpointServer: UUID?
     public var isolatedReview: Bool?
     public var taskHandoff: Bool?
+    public var continuity: Bool?
+    public var lowCapacity: [String: CapacityOffer]?
     public var checkpointReplies: [CheckpointReply]?
     public var checkpointOffers: [String: UUID]?
     public var modeServer: UUID?
@@ -243,6 +245,33 @@ public struct CheckpointReply: Codable, Equatable, Sendable {
     }
 }
 
+/// Counts and a window identifier only. Chat contents travel separately.
+public struct CapacityOffer: Codable, Equatable, Sendable {
+    public let token: String
+    public let remaining, alternate: Double
+    public let reset: TimeInterval?
+    public let validUntil: TimeInterval
+
+    public func current(at now: Date) -> Bool {
+        let stamp = now.timeIntervalSince1970
+        return (0...5).contains(remaining) && alternate > remaining && alternate <= 100 &&
+            stamp < validUntil && validUntil <= stamp + 240 && (reset ?? .infinity) > stamp
+    }
+}
+
+public struct ConversationInfo: Codable, Identifiable, Equatable, Sendable {
+    public let id, revision: UUID
+    public let provider, project, destination, session: String
+    public let updated: TimeInterval
+    public var agent: String { provider == "codex" ? "Codex" : "Claude" }
+}
+
+public struct SuccessorChat: Codable, Equatable, Sendable {
+    public let info: ConversationInfo
+    public let messages: [String]
+    public let pending: Bool
+}
+
 /// Preview and approval travel separately from Desk, card data and ordinary checkpoints.
 public struct IsolatedRequest: Codable, Sendable {
     public let id: UUID
@@ -261,6 +290,31 @@ public struct IsolatedRequest: Codable, Sendable {
     public let fileKey: String?
     public let taskMode: Bool?
     public let excluded: [Int]?
+    public var window: String?
+    public var conversation: Bool?
+    public var note: String?
+    public var candidates: [String]?
+
+    public init(operation: String, server: UUID, session: String = "", offer: UUID = UUID(),
+                scope: String? = nil, info: ConversationInfo? = nil, note: String? = nil, at: Date) {
+        id = UUID()
+        self.server = server
+        self.session = info?.session ?? session
+        self.offer = info?.revision ?? offer
+        self.scope = scope
+        self.note = note
+        issued = at.timeIntervalSince1970
+        action = operation
+        ticket = info?.id
+        indices = []
+        includeFile = false
+        stopped = nil
+        editDigest = nil
+        projectKey = nil
+        fileKey = nil
+        taskMode = nil
+        excluded = nil
+    }
 
     public init?(takingOver preview: IsolatedReply, selected: [Int], excluding: [Int], at: Date) {
         let data = preview.result
@@ -378,6 +432,10 @@ public struct IsolatedResult: Codable, Sendable {
     public var fileKey: String?
     public var projectKey: String?
     public var applied: String?
+    public var offers: [String: CapacityOffer]?
+    public var conversations: [ConversationInfo]?
+    public var chatRef: ConversationInfo?
+    public var chat: SuccessorChat?
     public var taskFiles: [String]?
     public var branch: String?
     public var taskSummary: String?
