@@ -264,3 +264,126 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     board.see(watch)
     #expect(board.work.first { $0.id == "other" }?.state == .needsYou)
 }
+
+@Test func dismissUntilPromptOrDecision() throws {
+    var watch = HerdWatch()
+    let key = "codex:a"
+    try watch.hear(answer(mini: [session(key, "active")]), now: start)
+    var row = try #require(watch.work.first)
+    let hide = try #require(Dismissal(row, at: start))
+    var inbox = Inbox()
+    inbox.apply(hide)
+    row.updated = start + 6
+    row.line = "Next step"
+    #expect(inbox.visible([row], prompts: [:]).isEmpty)
+    row.state = .done
+    #expect(inbox.visible([row], prompts: [:]).isEmpty)
+    #expect(inbox.visible([row], prompts: [key: start + 1]) == [row])
+    row.state = .needsYou
+    #expect(Dismissal(row, at: start) == nil)
+    #expect(inbox.visible([row], prompts: [:]) == [row])
+    row.state = .stuck
+    #expect(inbox.visible([row], prompts: [:]) == [row])
+    #expect(inbox.recent(at: start + 86399) == [hide])
+    #expect(inbox.recent(at: start + 86400).isEmpty)
+    inbox.apply(hide.undo)
+    inbox.apply(hide)
+    #expect(inbox.recent(at: start).isEmpty)
+}
+
+@Test func dismissalsDoNotTransferToNewReports() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder, now: { start })
+    let first = try store.start("Sample")
+    let hide = try #require(Dismissal(first, at: start))
+    #expect(hide.hides(try store.update("Sample", line: "More"), prompts: [:]))
+    let stuck = try store.finish("Sample", line: "Blocked", stuck: true)
+    let alert = try #require(Dismissal(stuck, at: start))
+    #expect(alert.hides(stuck, prompts: [:]))
+    #expect(!alert.hides(try store.finish("Sample", line: "Again", stuck: true), prompts: [:]))
+    var next = first
+    next.started = start + 1
+    #expect(!hide.hides(next, prompts: [:]))
+}
+
+@MainActor @Test func dismissedThreadSurvivesReloadAndRestoresLatestProgress() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder)
+    let board = Board(store: store, tell: { _ in })
+    let sample = try store.start("Sample", session: "codex:sample")
+    board.reload()
+    let change = try #require(Dismissal(sample, at: Date()))
+    let letter = try Letter.change(change)
+    try board.apply([try #require(letter.change)])
+    #expect(board.work.isEmpty)
+    let updated = try store.update("Sample", line: "Changed")
+    let restarted = Board(store: store, tell: { _ in })
+    restarted.reload()
+    #expect(restarted.work.isEmpty)
+    try restarted.apply([change.undo, change])
+    #expect(restarted.work.map(\.line) == [updated.line])
+    #expect(restarted.work.first?.link == updated.phoneLink([:]))
+    #expect(restarted.recent.isEmpty)
+    try restarted.apply([try #require(Dismissal(updated, at: Date()))])
+    try store.ask("Sample", "Ready?", options: [.init("Yes", "Start")])
+    restarted.reload()
+    #expect(restarted.work.first?.state == .needsYou)
+}
+
+@MainActor @Test func compactionIsTemporaryAndCannotCoverQuestions() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder, now: { start })
+    let id = UUID().uuidString.lowercased()
+    let row = try store.start("Scan", line: "Scanning", session: "codex:" + id)
+    let board = Board(store: store, tell: { _ in })
+    func event(_ name: String, turn: String = "one") throws {
+        try store.compaction(JSONEncoder().encode(["session_id": id, "turn_id": turn, "hook_event_name": name, "compact_summary": "private"]))
+        board.reload()
+    }
+    try event("PreCompact")
+    #expect(board.lead?.subtitle(at: start) == "Compacting…")
+    #expect(Card(board.work, now: start)?.line == "Compacting…")
+    try event("PostCompact", turn: "old")
+    #expect(board.lead?.isCompacting == true)
+    #expect(!store.compacting(row, prompt: start + 1))
+    #expect(!Store(folder: folder, now: { start + 601 }).compacting(row, prompt: nil))
+    try event("PostCompact")
+    #expect(board.lead?.line == "Scanning")
+    #expect(board.lead?.isCompacting == nil)
+    try store.ask("Scan", "Which?", options: [.init("One","Start")])
+    try event("PreCompact")
+    #expect(board.lead?.subtitle(at: start) == "Which?")
+}
+
+@Test func permissionUnderADismissedBlockIsStillVisible() throws {
+    let key = "codex:permission"
+    var watch = HerdWatch()
+    var waiting = session(key, "waiting")
+    waiting["needs"] = "Needs permission"
+    try watch.hear(answer(mini: [waiting]), now: start)
+    var block = try #require(watch.work.first)
+    block.id = "sample"
+    block.state = .stuck
+    var inbox = Inbox()
+    inbox.apply(try #require(Dismissal(block, at: start)))
+    let combined = Work.together([block], watch.work, now: start)
+    #expect(inbox.visible(combined, prompts: [:]) == watch.work)
+}
+
+@Test func latestSwipeWinsRegardlessOfDeliveryOrder() throws {
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [session("codex:one", "active")]), now: start)
+    let row = try #require(watch.work.first)
+    let old = try #require(Dismissal(row, at: start))
+    let new = try #require(Dismissal(row, at: start + 2))
+    var inbox = Inbox()
+    for change in [new, old.undo, old] { inbox.apply(change) }
+    #expect(inbox.recent(at: start + 3) == [new])
+    #expect(inbox.acknowledges(old))
+    #expect(!inbox.acknowledges(new.undo))
+    inbox.apply(new.undo)
+    #expect(inbox.visible([row], prompts: [:]) == [row])
+}

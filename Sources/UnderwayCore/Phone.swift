@@ -45,6 +45,7 @@ public struct Card: Codable, Hashable, Sendable {
     public var recommended: String?
     /// Nothing runs any more, and the newest of it waits for the person's next message.
     public var isYourTurn: Bool?
+    public var isCompacting: Bool?
     /// Opens its conversation on the phone.
     public var link: URL?
 
@@ -54,7 +55,7 @@ public struct Card: Codable, Hashable, Sendable {
     static let news: TimeInterval = 300
 
     public init?(_ all: [Work], now: Date) {
-        var live = all.filter { $0.isVisible(at: now) && ($0.state != .working || now.timeIntervalSince($0.updated) < Self.forgotten) }
+        var live = all.filter { $0.isVisible(at: now) && ($0.state != .working || $0.isCompacting == true || now.timeIntervalSince($0.updated) < Self.forgotten) }
         let isBusy = live.contains { $0.state != .done && $0.isYourTurn != true }
         live.removeAll { isBusy && $0.state == .done && now.timeIntervalSince($0.updated) > Self.news }
         guard let lead = live.first else { return nil }
@@ -71,6 +72,7 @@ public struct Card: Codable, Hashable, Sendable {
         // Said as "more running", so only what runs is counted.
         others = live.filter { $0.isRunning && $0.id != lead.id }.count
         isYourTurn = lead.isYourTurn
+        isCompacting = lead.isCompacting
         link = lead.link
         isAllDone = !isBusy
         let open = lead.state == .needsYou ? lead.question : nil
@@ -209,7 +211,7 @@ public struct PhoneCard: Codable, Equatable, Sendable {
     }
 
     /// What to send now. Call it when the work changes and every so often.
-    public mutating func next(_ work: [Work], now: Date) -> Push? {
+    public mutating func next(_ work: [Work], now: Date, inboxChanged: Bool = false) -> Push? {
         guard startToken != nil, !isHidden(at: now) else { return nil }
         let card = Card(held(work, now: now), now: now)
         let isResting = card?.isAllDone ?? true
@@ -227,12 +229,12 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         }
         let rested = restingSince.map { now.timeIntervalSince($0) } ?? 0
         if now.timeIntervalSince(started) > Self.life || rested >= Self.afterDone
-            || (card == nil && (rested >= Self.afterEmpty || sent?.state == .needsYou || sent?.state == .stuck)) {
+            || (card == nil && (inboxChanged || rested >= Self.afterEmpty || sent?.state == .needsYou || sent?.state == .stuck)) {
             isEnding = true
             return .end
         }
         guard let card, card != sent else { return nil }
-        let soon = card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
+        let soon = inboxChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
         guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
         guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
         (left, leftAt) = (max(0, left(at: now) - 1), now)

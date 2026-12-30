@@ -37,6 +37,7 @@ final class PhoneLink {
     private var endedCard: String?
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
+    private var pendingChanges: [String: Dismissal] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
     private var pictures: Set<String> = []
@@ -60,7 +61,7 @@ final class PhoneLink {
 
     func start() {
         Task { [weak self, board] in
-            for await _ in Observations({ board.work }) {
+            for await _ in Observations({ (board.work, board.inbox) }) {
                 self?.send()
                 await self?.share()
                 // A burst of news is left once, not line by line.
@@ -102,10 +103,15 @@ final class PhoneLink {
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
                     hear(letter, now)
+                    if let change = letter.change { pendingChanges[letter.name] = change }
                     if let block = letter.dismissal { pendingDismissals[letter.name] = block }
                 }
                 // CloudKit advances the change token on read. Retry local failures independently.
                 var consumed = letters.map(\.name).filter { $0.hasPrefix("answer-") }
+                if !pendingChanges.isEmpty {
+                    try board.apply(Array(pendingChanges.values))
+                    consumed.append(contentsOf: pendingChanges.keys)
+                }
                 for (name, block) in pendingDismissals {
                     do {
                         try store.dismiss(block)
@@ -114,7 +120,7 @@ final class PhoneLink {
                 }
                 if !pendingDismissals.isEmpty { board.reload() }
                 try await mail.remove(consumed)
-                for name in consumed { pendingDismissals[name] = nil }
+                for name in consumed { pendingDismissals[name] = nil; pendingChanges[name] = nil }
                 lookedAt = now
             } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
         } while lookAgain
@@ -141,7 +147,9 @@ final class PhoneLink {
 
     /// Leaves the work where the phone's app can read it.
     private func share() async {
-        let desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        desk.inbox = board.inbox
+        desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }
         guard !isSharing, desk != shared, shared.map({ !desk.isSmallNews(after: $0) }) ?? true || Date().timeIntervalSince(sharedAt) > 30, let body = try? JSONEncoder().encode(desk) else { return }
         isSharing = true
         defer { isSharing = false }
@@ -174,15 +182,19 @@ final class PhoneLink {
 
     // MARK: Telling the phone
 
+    private var sentInbox = Inbox()
+
     private func send() {
         let now = Date()
-        guard !isSending, now >= retryAfter, let push = phone.next(board.work, now: now) else { return }
+        guard !isSending, now >= retryAfter, let push = phone.next(board.work, now: now, inboxChanged: sentInbox != board.inbox) else { return }
+        let sendingInbox = board.inbox
         isSending = true
         save()
         Task {
             let (status, channel) = await post(push, now)
             phoneLog.notice("Card \(push.name, privacy: .public): \(status, privacy: .public)\((channel ?? self.phone.channel) == nil ? "" : ", on a channel", privacy: .public)")
             isSending = false
+            if status == 200 { sentInbox = sendingInbox }
             if status != 200, let channel { phone.spent = (phone.spent ?? []) + [channel] }
             switch (push, status) {
             case (.end, 200), (.end, 410): endedCard = phone.channel?.id ?? phone.cardToken; phone.forget()

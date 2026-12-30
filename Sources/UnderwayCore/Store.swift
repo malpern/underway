@@ -28,6 +28,17 @@ public struct Store: Sendable {
         return String(words.joined(separator: "-").prefix(60))
     }
 
+    private var inboxFile: URL { folder.appending(path: ".inbox") }
+
+    public func readInbox() throws -> Inbox {
+        guard FileManager.default.fileExists(atPath: inboxFile.path) else { return Inbox() }
+        return try JSONDecoder().decode(Inbox.self, from: Data(contentsOf: inboxFile))
+    }
+
+    public func saveInbox(_ inbox: Inbox) throws {
+        try locked { try JSONEncoder().encode(inbox).write(to: inboxFile, options: .atomic) }
+    }
+
     public func all() -> [Work] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         let time = now()
@@ -204,7 +215,7 @@ public struct Store: Sendable {
     }
 
     /// The command and the app both read, change and write, so they take turns.
-    private func locked<T>(_ body: () throws -> T) throws -> T {
+    func locked<T>(_ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let lock = open(folder.appending(path: ".lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard lock >= 0, flock(lock, LOCK_EX) == 0 else { throw Problem("Can't write to \(folder.path).") }

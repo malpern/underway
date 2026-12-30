@@ -36,6 +36,10 @@ struct IslandView: View {
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { layout.openHeight = $0 }
                         .accessibilityAction(.escape) { board.dismiss() }
                         .transition(arrival)
+                } else if let undo = board.undo {
+                    Button("Undo Dismiss") { board.restore(undo) }
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+                        .frame(height: layout.rest.height)
                 } else if let lead = board.lead {
                     Rest(lead: lead, others: board.work.filter { $0.isRunning && $0.id != lead.id }.count, height: layout.rest.height)
                         .accessibilityAction { board.openByHand() }
@@ -58,7 +62,7 @@ struct IslandView: View {
         .gesture(DragGesture(minimumDistance: 5).onChanged { drag($0.translation.width) }.onEnded { _ in grabbed = nil; board.hold(false) })
         .contextMenu {
             if !board.isOpen { Button("Open (⌃⌥U)") { board.toggleByKey() } }
-            AppMenu()
+            AppMenu(board: board)
         }
         .offset(y: board.isEmpty && !reduceMotion ? -size.height : 0)
         .opacity(board.isEmpty ? 0 : 1)
@@ -86,7 +90,19 @@ struct IslandView: View {
 }
 
 private struct AppMenu: View {
+    let board: Board
     var body: some View {
+        if let undo = board.undo {
+            Button("Undo Dismiss") { board.restore(undo) }
+        }
+        if !board.recent.isEmpty {
+            Menu("Recently Dismissed") {
+                ForEach(board.recent) { change in
+                    Button("Restore “\(change.title)”") { board.restore(change) }
+                }
+            }
+            Divider()
+        }
         // Read each time the menu opens: it can also be turned off in System Settings.
         Toggle("Open at Login", isOn: Binding(get: { Login.isOn }, set: { Login.set($0) }))
         Button("About Underway") { About.show() }
@@ -104,7 +120,7 @@ private struct Rest: View {
         HStack {
             Mark(work: lead, size: min(18, height - 10))
             Spacer()
-            Text(label).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+            Text(label).font(.system(size: 12, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundStyle(lead.state == .needsYou || lead.state == .stuck ? Tint.amber : .white)
                 .contentTransition(reduceMotion ? .opacity : .numericText())
         }
@@ -120,6 +136,7 @@ private struct Rest: View {
         case .needsYou: "Needs you"
         case .stuck: "Stuck"
         case .done: "Done"
+        case .working where lead.isCompacting == true: "Compacting…"
         case .working where !lead.isRunning: "Your turn"
         case .working where others > 0: "\(others + 1) running"
         case .working where !lead.steps.isEmpty: "\(min(lead.step + 1, lead.steps.count)) of \(lead.steps.count)"
@@ -139,19 +156,28 @@ private struct Expanded: View {
                 ForEach(shown.prefix(Board.most)) { work in
                     Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
-                            // Little Herd's own rows go when the agent does.
-                            if let block = work.block {
-                                Button("Dismiss alert") { board.hide(block) }
-                                Divider()
-                            } else if work.id != work.session {
-                                Button("Remove \u{201C}\(work.title)\u{201D}") { board.remove(work) }
+                            if work.state != .needsYou {
+                                Button(work.block == nil ? "Dismiss" : "Dismiss alert") { board.hideThread(work) }
                                 Divider()
                             }
-                            AppMenu()
+                            AppMenu(board: board)
                         }
                         // One piece while it moves, even when its mark or line changes on the way.
                         .geometryGroup()
                         .transition(.opacity)
+                }
+                if let undo = board.undo {
+                    HStack {
+                        Text("Dismissed “\(undo.title)”").lineLimit(1)
+                        Spacer()
+                        Button("Undo") { board.restore(undo) }
+                    }.font(.system(size: 13)).padding(.vertical, 8)
+                } else if shown.isEmpty && !board.recent.isEmpty {
+                    Menu("Recently Dismissed") {
+                        ForEach(board.recent) { change in
+                            Button("Restore “\(change.title)”") { board.restore(change) }
+                        }
+                    }.padding(.vertical, 8)
                 }
                 if shown.count > Board.most {
                     Text("and \(shown.count - Board.most) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)

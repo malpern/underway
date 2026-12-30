@@ -2,14 +2,15 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var showingRecent = false
     @State private var isCheckingStatus = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+            List {
+                Group {
                     if model.reach == .offline, !model.work.isEmpty {
                         Label("Offline. This may be out of date.", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -21,11 +22,14 @@ struct WorkList: View {
                             if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
                             else {
                                 HStack(spacing: 4) {
-                                    Button { model.open(work) } label: { Row(work: work) }
-                                        .buttonStyle(Opens())
+                                    Row(work: work)
+                                        .contentShape(.rect)
+                                        .onTapGesture { model.open(work) }
+                                        .accessibilityAddTraits(.isButton)
+                                        .accessibilityAction { model.open(work) }
                                         .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
-                                    if let block = work.block {
-                                        Button { model.dismiss(block) } label: {
+                                    if work.block != nil {
+                                        Button { model.dismiss(work) } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .symbolRenderingMode(.hierarchical).font(.title2)
                                                 .frame(width: 44, height: 44)
@@ -37,14 +41,20 @@ struct WorkList: View {
                                 }
                             }
                         }
-                        // One piece while it moves, even when its mark or line changes on the way.
-                        .geometryGroup()
-                        .transition(.opacity)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if model.canDismiss(work) {
+                                Button("Dismiss", systemImage: "xmark") { model.dismiss(work) }
+                                    .tint(.gray)
+                            }
+                        }
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .frame(maxWidth: 600).frame(maxWidth: .infinity)
+                .listRowBackground(Color.black)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20))
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .overlay { if model.work.isEmpty { Nothing(model: model) } }
             .background(.black)
             .navigationTitle("Underway")
@@ -54,12 +64,23 @@ struct WorkList: View {
                         if model.reach == .fine {
                             Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !model.isHidden } set: { model.showCard($0) })
                         }
+                        Button("Recently Dismissed", systemImage: "clock.arrow.circlepath") { showingRecent = true }
+                            .disabled(model.recent.isEmpty)
                         Button("Status", systemImage: "checkmark.circle") { isCheckingStatus = true }
                     } label: { Label("Options", systemImage: "ellipsis") }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if model.isHidden, model.reach == .fine {
+                if let undo = model.undo {
+                    HStack {
+                        Text("Dismissed “\(undo.title)”").lineLimit(1)
+                        Spacer()
+                        Button("Undo") { model.restore(undo) }.fontWeight(.semibold).frame(minHeight: 44)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 4)
+                    .glassEffect().padding(.horizontal, 16).padding(.bottom, 8)
+                    .transition(.opacity)
+                } else if model.isHidden, model.reach == .fine {
                     Button("Show the card again") { model.showCard(true) }.buttonStyle(.glass).controlSize(.large).padding(.bottom, 8)
                 }
             }
@@ -67,7 +88,33 @@ struct WorkList: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
         .alert(model.note?.title ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) {} message: { Text(model.note?.text ?? "") }
         .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
-        // The only two touches: an answer landed, or it didn't.
+        .sheet(isPresented: $showingRecent) {
+            NavigationStack {
+                List {
+                    Section {
+                        ForEach(model.recent) { change in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(change.title).font(.headline)
+                                    Text(change.date, style: .relative).foregroundStyle(.secondary).font(.subheadline)
+                                }
+                                Spacer()
+                                Button("Restore") {
+                                    model.restore(change)
+                                    if model.recent.isEmpty { showingRecent = false }
+                                }.buttonStyle(.borderless).frame(minHeight: 44)
+                            }
+                        }
+                    } footer: {
+                        Text("Dismissed threads stay here for 24 hours. Restoring a thread won’t restart finished work.")
+                    }
+                }
+                .navigationTitle("Recently Dismissed")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { showingRecent = false } }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.dismissed)
         .sensoryFeedback(.success, trigger: model.landed)
         .sensoryFeedback(.error, trigger: model.failed)
         .task(id: phase == .active) { if phase == .active { await model.follow() } }

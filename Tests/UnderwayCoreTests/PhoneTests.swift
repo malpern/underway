@@ -319,3 +319,45 @@ private actor SlowMail: Mailbox {
     #expect(await mail.removed == ["dismiss-b", "dismiss-a"])
     #expect(store.all().isEmpty)
 }
+
+@Test func dismissingTheLeadReplacesOrEndsItsCardImmediately() {
+    var phone = paired()
+    let one = work("First", at: start), two = work("Second", at: start)
+    _ = phone.next([one, two], now: start)
+    phone.cardToken = "test"
+    guard case .update(let card, _) = phone.next([two], now: start + 1, inboxChanged: true) else {
+        Issue.record("Dismissed lead remained"); return
+    }
+    #expect(card.id == two.id)
+    guard case .end = phone.next([], now: start + 2, inboxChanged: true) else {
+        Issue.record("Empty card remained"); return
+    }
+}
+
+@MainActor @Test func phoneDismissAndRestoreRoundTripThroughTheMac() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home.appending(path: "work"), now: {
+        Date(timeIntervalSinceReferenceDate: 820000000.0000001)
+    })
+    let row = try store.start("Check")
+    let mail = FakeMail(), board = Board(store: store, tell: { _ in })
+    board.reload()
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: board, store: store, mail: mail)
+    let change = try #require(Dismissal(row, at: Date()))
+    try await mail.drop("inbox-test", change)
+    await link.look()
+    let hidden = try #require(await mail.left[Letter.desk]?.read(Desk.self))
+    #expect(hidden.work.isEmpty)
+    #expect(hidden.inbox?.recent(at: Date()) == [change])
+    #expect(await mail.removed == ["inbox-test"])
+    try store.update("Check", line: "Still going")
+    board.reload()
+    #expect(board.work.isEmpty)
+    try await mail.drop("inbox-restore", change.undo)
+    await link.look()
+    let back = try #require(await mail.left[Letter.desk]?.read(Desk.self))
+    #expect(back.work.map(\.line) == ["Still going"])
+    #expect(back.inbox?.recent(at: Date()) == [])
+    #expect(back.inbox?.acknowledges(change.undo) == true)
+}

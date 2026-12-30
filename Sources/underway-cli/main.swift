@@ -4,6 +4,13 @@ import UnderwayCore
 let arguments = Array(CommandLine.arguments.dropFirst())
 let environment = ProcessInfo.processInfo.environment
 
+if arguments == ["compact-event"] {
+    let store = Store(folder: Store.standardFolder(environment: environment))
+    try? store.compaction(FileHandle.standardInput.readDataToEndOfFile())
+    print("{}")
+    exit(0)
+}
+
 // The island opens itself when there is something to show. A test folder never opens it.
 if let verb = arguments.first, ["start", "update", "ask", "stuck", "done"].contains(verb), environment["UNDERWAY_HOME"] == nil {
     let open = Process()

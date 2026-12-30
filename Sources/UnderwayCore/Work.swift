@@ -43,6 +43,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     /// The agent has stopped and waits for the person's next message. Quieter than a question. Not a state of its own,
     /// so a phone app from before this can still read the rest.
     public var isYourTurn: Bool?
+    public var isCompacting: Bool?
     /// Opens its conversation in Claude or ChatGPT on the phone.
     public var link: URL?
 
@@ -70,7 +71,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public static let silence: TimeInterval = 600
 
     public func isSilent(at now: Date) -> Bool {
-        isRunning && now.timeIntervalSince(updated) >= Self.silence
+        isCompacting != true && isRunning && now.timeIntervalSince(updated) >= Self.silence
     }
 
     public func subtitle(at now: Date) -> String {
@@ -81,6 +82,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     private func words(at now: Date) -> String {
         switch state {
         case .needsYou: question?.text ?? line
+        case .working where isCompacting == true: "Compacting…"
         case .working where isYourTurn == true: "Your turn"
         case .working where isSilent(at: now): "No update for \(Self.span(now.timeIntervalSince(updated)))"
         default: line.isEmpty ? (steps.indices.contains(step) ? steps[step] : "Working") : line

@@ -120,6 +120,8 @@ public extension Work {
         var covered: Set<String> = []
         let own = reported.map { work -> Work in
             guard let id = work.session, let agent = known[id] else { return work }
+            // A dismissible blocker cannot stand in for a pending permission.
+            if work.state == .stuck && agent.state == .needsYou { return work }
             // Finished work says it all, unless its agent has moved on to something else.
             if work.state != .done || agent.isYourTurn == true { covered.insert(id) }
             var work = work

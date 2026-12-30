@@ -7,11 +7,15 @@ import SwiftUI
 @MainActor @Observable
 final class Board {
     private(set) var work: [Work] = []
+    private(set) var inbox = Inbox()
+    private(set) var undo: Dismissal?
+    private var undoTimer: Task<Void, Never>?
+    var recent: [Dismissal] { inbox.recent(at: Date()) }
     private(set) var isOpen = false
     /// Little Herd has stopped answering, so only what agents report is here.
     private(set) var isPartial = false
     /// Nothing to show and nothing to say.
-    var isEmpty: Bool { work.isEmpty && !isPartial }
+    var isEmpty: Bool { work.isEmpty && !isPartial && undo == nil && !(isOpen && !recent.isEmpty) }
     /// Work the island opened by itself to announce. Nil when the person opened it.
     private(set) var announced: String?
 
@@ -34,7 +38,7 @@ final class Board {
     @ObservationIgnored private var seen: [Work] = []
     @ObservationIgnored private var retired: Set<String> = []
     @ObservationIgnored private var inactive: [String: Date] = [:]
-    @ObservationIgnored private var prompts: [String: Date] = [:]
+    private(set) var prompts: [String: Date] = [:]
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     /// News that came while a question was up. It gets its turn afterwards.
@@ -73,6 +77,7 @@ final class Board {
     }
 
     func reload() {
+        if !loaded { inbox = (try? store.readInbox()) ?? Inbox() }
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let reported = store.all().filter { work in
             if let id = work.session {
@@ -88,12 +93,23 @@ final class Board {
             do { try store.dismiss(block); return false } catch { return true }
         }
         let originals = Dictionary(reported.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = Work.together(reported, seen, now: Date()).map { work in
+        let rows = Work.together(reported, seen, now: Date()).map { work in
             var work = work
             work.link = work.phoneLink(conversations) ?? work.link
             if let original = originals[work.id], work.link != original.link { try? store.remember(work) }
+            if store.compacting(work, prompt: work.session.flatMap { prompts[$0] }) {
+                work.isCompacting = true
+                work.isYourTurn = nil
+            }
             return work
         }
+        var next = inbox
+        next.reconcile(rows, prompts: prompts, now: Date())
+        if next != inbox {
+            do { try store.saveInbox(next); inbox = next }
+            catch { NSLog("Could not save updated dismissals") }
+        }
+        let fresh = next.visible(rows, prompts: prompts)
         guard fresh != work || !loaded else { return }
         // Only what the person would want to know opens the island: a question, a problem, a finish.
         // An agent stopped at a permission prompt shows in amber but stays quiet: many are answered on the spot.
@@ -180,6 +196,7 @@ final class Board {
 
     func toggleByKey() {
         if keyed != nil { return closeByKey() }
+        if isEmpty && !recent.isEmpty { set(open: true) }
         guard !isEmpty else { return About.show() }
         settle?.cancel()
         openByHand()
@@ -248,9 +265,32 @@ final class Board {
         dismiss()
     }
 
-    func hide(_ block: Work.Block) {
-        do { try store.dismiss(block); reload() } catch { NSLog("Could not dismiss alert: %@", error.localizedDescription) }
+    func apply(_ changes: [Dismissal]) throws {
+        var next = inbox
+        for change in changes { next.apply(change) }
+        guard next != inbox else { return }
+        try store.saveInbox(next)
+        inbox = next
+        if let undo, !recent.contains(undo) { self.undo = nil }
+        reload()
     }
 
-    func remove(_ work: Work) { try? store.remove(work.id) }
+    func hideThread(_ row: Work) {
+        guard let change = Dismissal(row, at: Date()) else { return }
+        do {
+            try apply([change])
+            guard recent.contains(change) else { return }
+            undo = change
+            undoTimer?.cancel()
+            undoTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { self?.undo = nil }
+            }
+        } catch { NSSound.beep() }
+    }
+
+    func restore(_ change: Dismissal) {
+        do { try apply([change.undo]) } catch { NSSound.beep() }
+    }
+
 }

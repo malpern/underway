@@ -9,6 +9,9 @@ public struct Desk: Codable, Equatable, Sendable {
     /// Opens the card, which reaches the phone another way.
     public var key: String
     public var work: [Work]
+    /// Missing on Macs that only support dismissing blocked alerts.
+    public var inbox: Inbox?
+    public var prompts: [String: Date]?
     public var isHidden: Bool
     /// Little Herd has stopped answering, so only what agents report is here.
     public var isPartial: Bool?
@@ -51,6 +54,11 @@ public struct Answer: Codable, Equatable, Sendable {
 /// Something left in iCloud. The name says which kind it is.
 public struct Letter: Sendable {
     public static let desk = "desk", handset = "handset"
+    public static func change(_ change: Dismissal) throws -> Letter {
+        Letter("inbox-" + UUID().uuidString, try JSONEncoder().encode(change))
+    }
+    public var change: Dismissal? { name.hasPrefix("inbox-") ? read(Dismissal.self) : nil }
+
     public static func dismissal(_ block: Work.Block) throws -> Letter {
         Letter("dismiss-\(UUID().uuidString)", try JSONEncoder().encode(block))
     }
