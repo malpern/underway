@@ -59,39 +59,63 @@ final class Board {
     private var directories: [String: String] = [:]
     let checkpoints = CheckpointRequests()
     private(set) var lowCapacity: [String: CapacityOffer] = [:]
-    private var lastScan = Date.distantPast
+    private(set) var nextScan = Date.distantPast
+    private var scanPaths: [String: String] = [:]
+    private var scanRevision = 0
     private var scanning = false
 
     #if DEBUG
     func showSampleOffer() {
         guard let id = work.compactMap(\.session).first else { return }
         let data = #"{"token":"sample","remaining":5,"alternate":65,"validUntil":\#(Date().timeIntervalSince1970 + 180)}"#
+        scanPaths = localProjects
         lowCapacity[id] = try? JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
     }
     #endif
 
-    func monitorCapacity() {
+    func monitorCapacity(watcherUpdated: Date?) {
         let now = Date()
         let paths = localProjects
-        lowCapacity = lowCapacity.filter { paths[$0.key] != nil && $0.value.current(at: now) }
+        lowCapacity = lowCapacity.filter {
+            paths[$0.key] != nil && paths[$0.key] == scanPaths[$0.key] && $0.value.current(at: now)
+        }
         guard !scanning, !paths.isEmpty, IsolatedHelper.supportsContinuity,
-              now.timeIntervalSince(lastScan) >= 120 else { return }
+              now >= nextScan,
+              watcherUpdated.map({ (-3..<15).contains(now.timeIntervalSince($0)) }) ?? true else { return }
         scanning = true
-        lastScan = now
+        let revision = scanRevision
+        nextScan = now + 120
         var request = IsolatedRequest(operation: "scan", server: checkpoints.server, at: now)
         request.candidates = Array(paths.keys.sorted().prefix(64))
         Task {
             defer { scanning = false }
             let result = try? await IsolatedHelper.installed.run(request, URL.homeDirectory.path)
-            let current = localProjects
-            lowCapacity = (result?.offers ?? [:]).filter {
-                current[$0.key] != nil && current[$0.key] == paths[$0.key] && $0.value.current(at: Date())
-            }
+            guard revision == scanRevision else { return }
+            finishScan(result?.offers, paths: paths, now: Date())
+        }
+    }
+
+    func finishScan(_ offers: [String: CapacityOffer]?, paths: [String: String], now: Date) {
+        let current = localProjects
+        // An empty success revokes the offers. A failed read can only
+        // retain a matching, unexpired offer until its original deadline.
+        if offers == nil { nextScan = now + 15 }
+        let previous = lowCapacity.filter { scanPaths[$0.key] == paths[$0.key] }
+        scanPaths = paths
+        lowCapacity = (offers ?? previous).filter {
+            current[$0.key] != nil && current[$0.key] == paths[$0.key] && $0.value.current(at: now)
         }
     }
 
     func clearOffer(_ request: IsolatedRequest) {
-        if (request.window ?? request.scope) == lowCapacity[request.session]?.token { lowCapacity[request.session] = nil }
+        if let token = request.window ?? request.scope, !token.isEmpty,
+           token == lowCapacity[request.session]?.token {
+            lowCapacity[request.session] = nil
+            if scanning {
+                scanRevision += 1
+                nextScan = .distantPast
+            }
+        }
     }
     private(set) var samples: [Work] = []
     var phoneWork: [Work] {
@@ -234,7 +258,8 @@ final class Board {
         let next = trials.map { $0.0 }
         if next != samples {
             samples = next
-            lastScan = .distantPast
+            scanRevision += 1
+            nextScan = .distantPast
         }
         for (row, path) in trials { directories[row.id] = path }
         checkpoints.refresh(directories, prompts: herd.prompts)

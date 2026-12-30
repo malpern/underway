@@ -42,7 +42,7 @@ final class HerdLink {
             say("Little Herd isn't watching from this Mac")
         }
         board.see(watch, await conversations.all(), rehearsals: HandoffRehearsal.local())
-        board.monitorCapacity()
+        board.monitorCapacity(watcherUpdated: watch.watcherUpdated)
     }
 
     private func say(_ news: String) {
