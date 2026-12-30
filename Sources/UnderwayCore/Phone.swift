@@ -250,8 +250,10 @@ public struct PhoneCard: Codable, Equatable, Sendable {
         let requestChanged = card.request != sent?.request || card.approvalDetail != sent?.approvalDetail ||
             (card.request != nil && card.id != sent?.id)
         let soon = leavingHandoff || card.isPaused != sent?.isPaused || inboxChanged || requestChanged || card.isCompacting != sent?.isCompacting || card.state != sent?.state || card.question != sent?.question || card.isYourTurn != sent?.isYourTurn
-        guard soon || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
-        guard soon || channel == nil || left(at: now) >= Self.reserve else { return nil }
+        let enteringHandoff = card.id.hasPrefix("handoff:") && card.id != sent?.id
+        guard soon || enteringHandoff || now.timeIntervalSince(sentAt ?? .distantPast) >= (card.id.contains(":") ? Self.idlePace : Self.pace) else { return nil }
+        // Leave room to restore the prior card and still protect decision updates.
+        guard soon || channel == nil || left(at: now) >= Self.reserve + (enteringHandoff ? 2 : 0) else { return nil }
         (left, leftAt) = (max(0, left(at: now) - 1), now)
         show(card, now: now)
         return .update(card, soon: soon)

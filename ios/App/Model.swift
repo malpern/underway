@@ -82,8 +82,8 @@ final class Model {
                 taskProgress = IsolatedRequest.statusLine("Waiting for Codex · Step 1 · 10s")
             }
             receive(sample)
-            if ProcessInfo.processInfo.arguments.contains("-localCard"), CardKey.seal == nil {
-                CardKey.keep(Seal().text)
+            if ProcessInfo.processInfo.arguments.contains("-localCard") {
+                if CardKey.seal == nil { CardKey.keep(Seal().text) }
                 await CardWatch.draw(sample.work)
             }
             return

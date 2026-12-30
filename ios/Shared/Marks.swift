@@ -82,13 +82,17 @@ struct CardCountdown: View {
     var body: some View {
         if let end = card.estimatedFinish, end > Date(), end > card.started {
             let hours = end.timeIntervalSinceNow >= 3600
-            HStack(spacing: 1) {
-                if size != .minimal { Text("~").accessibilityHidden(true) }
-                Text(timerInterval: card.started...end, countsDown: true, showsHours: hours)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: size == .minimal ? 34 : hours ? 62 : 44)
-                    .accessibilityLabel("Estimated time remaining for \(card.title)")
+            Group {
+                if size == .minimal {
+                    Text(timerInterval: card.started...end, countsDown: true, showsHours: hours)
+                } else {
+                    Text("~\(timerInterval: card.started...end, countsDown: true, showsHours: hours)")
+                }
             }
+            .multilineTextAlignment(size == .minimal ? .center : .trailing)
+            .frame(width: size == .minimal ? 34 : hours ? 70 : 54)
+            .accessibilityLabel("Estimated time remaining for \(card.title)")
+            .accessibilityValue(Text(timerInterval: card.started...end, countsDown: true, showsHours: hours))
             .font(.system(size: size == .minimal ? 11 : size == .compact ? 13 : 15, weight: .medium))
             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.62)
         } else {

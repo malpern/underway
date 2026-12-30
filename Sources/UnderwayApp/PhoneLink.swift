@@ -190,13 +190,11 @@ final class PhoneLink {
                         let progress = Task {
                             if request.action == "takeover" { await showTaskProgress(request) }
                         }
-                        defer {
-                            progress.cancel()
-                            if board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
-                        }
+                        defer { progress.cancel() }
                         guard let reply = await board.checkpoints.isolated(
                             letter, directories: board.localProjects) else { return }
-                        if board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
+                        if board.checkpoints.running?.request.id != request.id,
+                           board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
                         store.recordHandoff(request, result: reply.result, started: Date(timeIntervalSince1970: request.issued))
                         if (["keep","wait"].contains(request.action) && reply.result.progress == "Saved") ||
                            reply.result.chat != nil || reply.result.finished == true {
