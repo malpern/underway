@@ -249,6 +249,7 @@ public struct CheckpointReply: Codable, Equatable, Sendable {
 public struct CapacityOffer: Codable, Equatable, Sendable {
     public let token: String
     public let remaining, alternate: Double
+    public var extraUsage: Bool?
     public let reset: TimeInterval?
     public let validUntil: TimeInterval
 

@@ -139,6 +139,7 @@ Little Herd’s local `scripts/handoff-rehearsal start` command. Open **Handoffs
 available** on the phone. Only the two **Demo** tasks have a simulated source
 at 5%. Their sources are already stopped. Review the destination and request
 before approving. Replies and edits use real subscription capacity and any
-configured extra usage. **Review entire task** limits edits to the disposable
+configured extra usage. When the title says **Paid extra usage**, Claude’s
+percentage is the remaining paid allowance. **Review entire task** limits edits to the disposable
 checkout. Enable the conversation option to keep talking after the edit.
 Use `scripts/handoff-rehearsal stop` on the Mac to remove the demo rows.

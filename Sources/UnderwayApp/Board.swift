@@ -94,7 +94,13 @@ final class Board {
         if (request.window ?? request.scope) == lowCapacity[request.session]?.token { lowCapacity[request.session] = nil }
     }
     private(set) var samples: [Work] = []
-    var phoneWork: [Work] { work + inbox.visible(samples, prompts: [:]) }
+    var phoneWork: [Work] {
+        work + inbox.visible(samples, prompts: [:]).map { sample in
+            var row = sample
+            if lowCapacity[row.id]?.extraUsage == true { row.title += " · Paid extra usage" }
+            return row
+        }
+    }
 
     var localProjects: [String: String] {
         guard !isPartial else { return [:] }
@@ -224,9 +230,9 @@ final class Board {
 
     @ObservationIgnored private var paused: [Work]?
 
-    func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:]) {
+    func see(_ herd: HerdWatch, _ conversations: [String: Conversation] = [:], rehearsals: [(Work, String)] = []) {
         directories = herd.localDirectories
-        let trials = HandoffRehearsal.local().filter { directories[$0.0.id] == nil }
+        let trials = rehearsals.filter { directories[$0.0.id] == nil }
         let next = trials.map { $0.0 }
         if next != samples {
             samples = next

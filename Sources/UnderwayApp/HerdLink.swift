@@ -41,7 +41,7 @@ final class HerdLink {
             watch.forget()
             say("Little Herd isn't watching from this Mac")
         }
-        board.see(watch, await conversations.all())
+        board.see(watch, await conversations.all(), rehearsals: HandoffRehearsal.local())
         board.monitorCapacity()
     }
 

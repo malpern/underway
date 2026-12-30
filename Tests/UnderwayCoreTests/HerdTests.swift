@@ -785,3 +785,19 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(sample.rows(at: start - 1, base: base).isEmpty)
     #expect(sample.rows(at: start + 86400, base: base).isEmpty)
 }
+
+@MainActor @Test func samplesArePhoneOnlyAndDisappearOnStop() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let board = Board(store: Store(folder: folder), tell: { _ in })
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: []), now: Date())
+    let trial = HandoffRehearsal(run: UUID(), started: start.timeIntervalSince1970)
+    board.see(watch, rehearsals: trial.rows(at: start, base: folder))
+    #expect(board.work.isEmpty)
+    #expect(board.phoneWork.count == 2)
+    #expect(board.localProjects.count == 2)
+    board.see(watch)
+    #expect(board.phoneWork.isEmpty)
+    #expect(board.localProjects.isEmpty)
+}
