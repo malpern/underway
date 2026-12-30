@@ -51,13 +51,10 @@ public struct Card: Codable, Hashable, Sendable {
 
     /// Work silent for this long is taken for dead, so it doesn't hold the card up all day.
     static let forgotten: TimeInterval = 7200
-    /// How long a finish is shown before giving way to work still running.
-    static let news: TimeInterval = 300
-
     public init?(_ all: [Work], now: Date) {
         var live = all.filter { $0.isVisible(at: now) && ($0.state != .working || $0.isCompacting == true || now.timeIntervalSince($0.updated) < Self.forgotten) }
         let isBusy = live.contains { $0.state != .done && $0.isYourTurn != true }
-        live.removeAll { isBusy && $0.state == .done && now.timeIntervalSince($0.updated) > Self.news }
+        live.removeAll { isBusy && $0.grouped(at: now) }
         guard let lead = live.first else { return nil }
         // Apple allows four kilobytes in all, sealed.
         func cut(_ text: String, _ most: Int) -> String { text.count > most ? text.prefix(most - 1) + "…" : text }

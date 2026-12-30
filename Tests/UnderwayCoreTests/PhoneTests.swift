@@ -361,3 +361,104 @@ private actor SlowMail: Mailbox {
     #expect(back.inbox?.recent(at: Date()) == [])
     #expect(back.inbox?.acknowledges(change.undo) == true)
 }
+
+@Test func completedWorkGetsOutOfTheWayAfterTwoMinutes() throws {
+    let done = work("Done", .done, at: start)
+    let busy = work("Busy", at: start)
+    #expect(Card([done, busy], now: start + 119)?.title == "Done")
+    #expect(Card([done, busy], now: start + 120)?.title == "Busy")
+    #expect(done.isVisible(at: start + 86399))
+    #expect(!done.isVisible(at: start + 86400))
+    #expect(work("Question", .needsYou, at: start).isVisible(at: start + 86400))
+}
+
+@Test func aBatchOnlyHidesTheExactSuccesses() throws {
+    var one = work("One", .done, at: start)
+    var two = work("Two", .done, at: start + 1)
+    var busy = work("Still busy", at: start)
+    var waiting = work("Waiting", at: start)
+    waiting.isYourTurn = true
+    let key = "codex:" + UUID().uuidString
+    one.session = key
+    two.session = key
+    busy.session = key
+    waiting.session = key
+    let keep = [busy, waiting, work("Blocked", .stuck, at: start), work("Question", .needsYou, at: start)]
+    let rows = [one, two] + keep
+    #expect(!one.grouped(at: start + 119))
+    #expect(one.grouped(at: start + 120))
+    let batch = Dismissal.completions(rows, at: start + 200)
+    #expect(batch.count == 2)
+    let decoded = try #require(Letter.batch(batch).batch)
+    var inbox = Inbox()
+    for change in decoded { inbox.apply(change) }
+    #expect(inbox.visible(rows, prompts: [:]) == keep)
+    one.updated = start + 300
+    two.state = .working
+    #expect(inbox.visible([one, two], prompts: [:]) == [one, two])
+    for change in decoded { inbox.apply(change.undo); inbox.apply(change) }
+    #expect(inbox.visible(rows, prompts: [:]) == rows)
+}
+
+@MainActor @Test func phoneGroupDismissAndUndoReachTheMacTogether() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let now = Date()
+    let store = Store(folder: home.appending(path: "work"), now: { now - 300 })
+    for name in ["A", "B", "C"] {
+        try store.start(name)
+        if name != "C" { try store.finish(name, line: "Ready") }
+    }
+    let mail = FakeMail()
+    let board = Board(store: store, tell: { _ in })
+    board.reload()
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: board, store: store, mail: mail)
+    let batch = Dismissal.completions(board.work, at: now)
+    try await mail.drop(Letter.batch(batch).name, batch)
+    await link.look()
+    let desk = try #require(await mail.left[Letter.desk]?.read(Desk.self))
+    #expect(desk.supportsGroups == true)
+    #expect(desk.work.map(\.title) == ["C"])
+    #expect(board.recent.count == 2)
+    try await mail.drop(Letter.batch(batch).name, batch.map(\.undo))
+    await link.look()
+    #expect(board.recent.isEmpty)
+    #expect(board.work.count == 3)
+    #expect(await mail.left[Letter.desk]?.read(Desk.self)?.work.count == 3)
+}
+
+@Test func olderAppsCannotTreatACompletionAsAThreadMute() throws {
+    struct Legacy: Decodable {
+        let task: String
+        let session: String?
+    }
+    var row = work("Build", .done, at: start)
+    row.session = "codex:" + UUID().uuidString
+    let change = try #require(Dismissal(row, at: start + 86000))
+    let old = try JSONDecoder().decode(Legacy.self, from: JSONEncoder().encode(change))
+    #expect(old.session == nil && old.task != row.id)
+    var inbox = Inbox()
+    inbox.apply(change)
+    #expect(inbox.recent(at: start + 86399) == [change])
+    #expect(inbox.recent(at: start + 86400).isEmpty)
+}
+
+@Test func pruningOldSuccessesPreservesReplacementsAndProblems() throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let old = Store(folder: home, now: { start })
+    let current = Store(folder: home, now: { start + 86400 })
+    for name in ["Expired", "Reused", "Problem"] {
+        try old.start(name)
+        try old.finish(name, line: "Report", stuck: name == "Problem")
+    }
+    let prior = try old.find("Reused")
+    #expect(current.all().isEmpty)
+    #expect(try current.find("Expired").state == .done)
+    try current.start("Reused")
+    try current.clear(seen: [prior])
+    try current.pruneCompleted()
+    #expect(throws: Store.Problem.self) { try current.find("Expired") }
+    #expect(try current.find("Reused").state == .working)
+    #expect(try current.find("Problem").state == .stuck)
+}

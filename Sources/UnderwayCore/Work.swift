@@ -61,7 +61,15 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         state == .stuck ? Block(id: id, report: report, updated: updated) : nil
     }
     public func isVisible(at now: Date) -> Bool {
-        retired != true && (state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400))
+        retired != true && (!isSuccess || now.timeIntervalSince(updated) < 86400) && (state != .stuck || (dismissed != true && now.timeIntervalSince(updated) < 86400))
+    }
+
+    public var isSuccess: Bool {
+        state == .done && question == nil && isYourTurn != true && isCompacting != true
+    }
+
+    public func grouped(at now: Date) -> Bool {
+        isSuccess && now.timeIntervalSince(updated) >= Self.fresh
     }
 
     /// An agent is busy with it now.
@@ -113,7 +121,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
             switch work.state {
             case .needsYou: 0
             case .stuck: 1
-            case .done: now.timeIntervalSince(work.updated) < fresh ? 2 : 3
+            case .done: now.timeIntervalSince(work.updated) < fresh ? 2 : 4
             case .working: 3
             }
         }

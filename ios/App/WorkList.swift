@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkList: View {
     let model: Model
     @State private var permissions: Work?
+    @State private var expanded = false
     @State private var showingRecent = false
     @State private var isCheckingStatus = false
     @Environment(\.scenePhase) private var phase
@@ -18,44 +19,32 @@ struct WorkList: View {
                     if model.isPartial, !model.work.isEmpty {
                         Text("Little Herd isn’t answering on your Mac, so some tasks may be missing.").font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ForEach(model.work) { work in
-                        Group {
-                            if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
-                            else {
-                                HStack(spacing: 4) {
-                                    Row(work: work)
-                                        .contentShape(.rect)
-                                        .onTapGesture { model.open(work) }
-                                        .accessibilityAddTraits(.isButton)
-                                        .accessibilityAction { model.open(work) }
-                                        .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
-                                    if work.block != nil {
-                                        Button { model.dismiss(work) } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .symbolRenderingMode(.hierarchical).font(.title2)
-                                                .frame(width: 44, height: 44)
-                                        }
-                                        .buttonStyle(Opens())
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel("Dismiss alert for \(work.title)")
-                                    }
+                    let completed = model.completed
+                    rows(model.work.filter { !completed.contains($0) })
+                    if let latest = completed.first {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Completed · \(completed.count)").font(.headline)
+                                    if !expanded { Text(latest.title).foregroundStyle(.secondary).lineLimit(1) }
                                 }
+                                Spacer()
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
+                            }.frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(Opens())
+                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                        .swipeActions(edge: .trailing) {
+                            if model.supportsGroups {
+                                Button("Dismiss all \(completed.count)", systemImage: "xmark") {
+                                    model.clearCompleted(completed)
+                                }.tint(.gray)
                             }
                         }
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            if work.provider != nil {
-                                Button("Permissions", systemImage: "shield") {
-                                    model.checkMode(work)
-                                    permissions = work
-                                }.tint(.blue)
-                            }
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if model.canDismiss(work) {
-                                Button("Dismiss", systemImage: "xmark") { model.dismiss(work) }
-                                    .tint(.gray)
-                            }
-                        }
+                        if expanded { rows(completed) }
                     }
                 }
                 .listRowBackground(Color.black)
@@ -73,6 +62,10 @@ struct WorkList: View {
                         if model.reach == .fine {
                             Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !model.isHidden } set: { model.showCard($0) })
                         }
+                        let successes = model.work.filter(\.isSuccess)
+                        if model.supportsGroups && !successes.isEmpty {
+                            Button("Clear completed", systemImage: "checkmark.circle") { model.clearCompleted(successes) }
+                        }
                         Button("Recently Dismissed", systemImage: "clock.arrow.circlepath") { showingRecent = true }
                             .disabled(model.recent.isEmpty)
                         Button("Status", systemImage: "checkmark.circle") { isCheckingStatus = true }
@@ -82,7 +75,7 @@ struct WorkList: View {
             .safeAreaInset(edge: .bottom) {
                 if let undo = model.undo {
                     HStack {
-                        Text("Dismissed “\(undo.title)”").lineLimit(1)
+                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) completed tasks").lineLimit(1)
                         Spacer()
                         Button("Undo") { model.restore(undo) }.fontWeight(.semibold).frame(minHeight: 44)
                     }
@@ -118,7 +111,7 @@ struct WorkList: View {
                             }
                         }
                     } footer: {
-                        Text("Dismissed threads stay here for 24 hours. Restoring a thread won’t restart finished work.")
+                        Text("Dismissed threads stay here for up to 24 hours. Results expire 24 hours after completion. Restoring a result won’t restart work.")
                     }
                 }
                 .navigationTitle("Recently Dismissed")
@@ -126,10 +119,53 @@ struct WorkList: View {
                 .toolbar { Button("Done") { showingRecent = false } }
             }
         }
+        .onChange(of: model.completed.isEmpty) { if model.completed.isEmpty { expanded = false } }
         .sensoryFeedback(.impact(weight: .light), trigger: model.dismissed)
         .sensoryFeedback(.success, trigger: model.landed)
         .sensoryFeedback(.error, trigger: model.failed)
         .task(id: phase == .active) { if phase == .active { await model.follow() } }
+    }
+
+    private func rows(_ items: [Work]) -> some View {
+        ForEach(items) { work in
+            Group {
+                if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
+                else {
+                    HStack(spacing: 4) {
+                        Row(work: work)
+                            .contentShape(.rect)
+                            .onTapGesture { model.open(work) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { model.open(work) }
+                            .accessibilityHint(work.link == nil ? "Explains why this conversation can’t open" : "Opens the conversation")
+                        if work.block != nil {
+                            Button { model.dismiss(work) } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .symbolRenderingMode(.hierarchical).font(.title2)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(Opens())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Dismiss alert for \(work.title)")
+                        }
+                    }
+                }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if work.provider != nil {
+                    Button("Permissions", systemImage: "shield") {
+                        model.checkMode(work)
+                        permissions = work
+                    }.tint(.blue)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if model.canDismiss(work) {
+                    Button("Dismiss", systemImage: "xmark") { model.dismiss(work) }
+                        .tint(.gray)
+                }
+            }
+        }
     }
 }
 

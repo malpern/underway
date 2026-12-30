@@ -10,6 +10,12 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
     // Store persists Unix seconds. Converting between that epoch and
     // Foundation's reference date can shift a Date by a fraction of a microsecond.
     let started: TimeInterval
+    // A finished report can share a conversation with ongoing work.
+    private(set) var finished: TimeInterval?
+    private var finishedSession: String?
+    // Older clients ignore the new fields. Never let them interpret a finish as
+    // a thread mute. A colon cannot occur in a reported task's slug.
+    private static func completionKey(_ id: String) -> String { "completed:" + id }
     let block: Work.Block?
     public private(set) var restored = false
 
@@ -18,10 +24,17 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
         id = UUID()
         self.date = date
         title = work.title
-        task = work.id
-        session = work.session
+        task = work.isSuccess ? Self.completionKey(work.id) : work.id
+        session = work.isSuccess ? nil : work.session
+        finishedSession = work.isSuccess ? work.session : nil
         started = work.started.timeIntervalSince1970
         block = work.block
+        if work.isSuccess { finished = work.updated.timeIntervalSince1970 }
+    }
+
+    func recoverable(at now: Date) -> Bool {
+        !restored && now.timeIntervalSince(date) < 86400 &&
+            (finished.map { now.timeIntervalSince1970 - $0 < 86400 } ?? true)
     }
 
     public var undo: Self {
@@ -32,6 +45,10 @@ public struct Dismissal: Codable, Equatable, Identifiable, Sendable {
 
     public func hides(_ work: Work, prompts: [String: Date]) -> Bool {
         guard !restored, work.state != .needsYou else { return false }
+        if let finished {
+            return work.isSuccess && Self.completionKey(work.id) == task && work.started.timeIntervalSince1970 == started &&
+                work.updated.timeIntervalSince1970 == finished && work.session == finishedSession
+        }
         if let session {
             guard work.session == session, (prompts[session] ?? .distantPast) <= date else { return false }
             // A fresh explicit start can reuse a title or a conversation.
@@ -60,6 +77,10 @@ public struct Inbox: Codable, Equatable, Sendable {
         // Two devices may dismiss the same row. Restore must undo both copies,
         // but an old restore must never unmute a subsequent dismissal.
         let index = changes.firstIndex {
+            if change.finished != nil || $0.finished != nil {
+                return change.finished == $0.finished && change.task == $0.task &&
+                    change.started == $0.started && change.session == $0.session
+            }
             if let session = change.session { return $0.session == session }
             return $0.task == change.task && $0.started == change.started && $0.session == nil
         }
@@ -75,7 +96,7 @@ public struct Inbox: Codable, Equatable, Sendable {
     public mutating func reconcile(_ rows: [Work], prompts: [String: Date], now: Date) {
         for i in changes.indices {
             let change = changes[i]
-            if let session = change.session, let asked = prompts[session], asked > change.date {
+            if change.finished == nil, let session = change.session, let asked = prompts[session], asked > change.date {
                 changes[i] = change.undo
             }
         }
@@ -86,10 +107,16 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     public func recent(at now: Date) -> [Dismissal] {
-        changes.filter { !$0.restored && now.timeIntervalSince($0.date) < 86400 }
+        changes.filter { $0.recoverable(at: now) }
             .sorted { $0.date > $1.date }
     }
     public func visible(_ work: [Work], prompts: [String: Date]) -> [Work] {
         work.filter { row in !changes.contains { $0.hides(row, prompts: prompts) } }
+    }
+}
+
+public extension Dismissal {
+    static func completions(_ rows: [Work], at now: Date) -> [Dismissal] {
+        rows.filter { $0.isSuccess && $0.isVisible(at: now) }.compactMap { Dismissal($0, at: now) }
     }
 }

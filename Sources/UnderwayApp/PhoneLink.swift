@@ -38,7 +38,7 @@ final class PhoneLink {
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
     private let permissions = ThreadPermissions(control: CodexControl())
-    private var pendingChanges: [String: Dismissal] = [:]
+    private var pendingChanges: [String: [Dismissal]] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
     private var pictures: Set<String> = []
@@ -104,13 +104,14 @@ final class PhoneLink {
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
                     hear(letter, now)
-                    if let change = letter.change { pendingChanges[letter.name] = change }
+                    if let change = letter.change { pendingChanges[letter.name] = [change] }
+                    if let batch = letter.batch { pendingChanges[letter.name] = batch }
                     if let block = letter.dismissal { pendingDismissals[letter.name] = block }
                 }
                 // CloudKit advances the change token on read. Retry local failures independently.
                 var consumed = letters.map(\.name).filter { $0.hasPrefix("answer-") }
                 if !pendingChanges.isEmpty {
-                    try board.apply(Array(pendingChanges.values))
+                    try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
                 }
                 for letter in letters where letter.name.hasPrefix("mode-") {
@@ -154,6 +155,7 @@ final class PhoneLink {
     private func share() async {
         var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
+        desk.supportsGroups = true
         desk.modeServer = permissions.server
         desk.modeReply = permissions.reply
         desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }

@@ -8,7 +8,7 @@ import SwiftUI
 final class Board {
     private(set) var work: [Work] = []
     private(set) var inbox = Inbox()
-    private(set) var undo: Dismissal?
+    private(set) var undo: [Dismissal]?
     private var undoTimer: Task<Void, Never>?
     var recent: [Dismissal] { inbox.recent(at: Date()) }
     private(set) var isOpen = false
@@ -34,6 +34,7 @@ final class Board {
     @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var pointerInside = false
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var nextCleanup = Date.distantPast
     /// What Little Herd sees. None of it opens the island: only an agent's own question, problem or finish does.
     @ObservationIgnored private var seen: [Work] = []
     @ObservationIgnored private var retired: Set<String> = []
@@ -82,7 +83,11 @@ final class Board {
         reload()
     }
 
-    func reload() {
+    func reload(quietRestore: Bool = false) {
+        if Date() >= nextCleanup {
+            nextCleanup = Date() + 600
+            do { try store.pruneCompleted() } catch { NSLog("Could not clear expired completions") }
+        }
         if !loaded { inbox = (try? store.readInbox()) ?? Inbox() }
         let old = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let reported = store.all().filter { work in
@@ -121,7 +126,7 @@ final class Board {
         // An agent stopped at a permission prompt shows in amber but stays quiet: many are answered on the spot.
         let quiet = Set(seen.filter { $0.state == .needsYou }.map(\.id))
         let all = fresh.filter { $0.state != .working && ($0.question != nil || !quiet.contains($0.session ?? "")) && ($0.state != old[$0.id]?.state || $0.question != old[$0.id]?.question) }
-            .filter { loaded || $0.state == .needsYou }
+            .filter { (loaded || $0.state == .needsYou) && !(quietRestore && $0.isSuccess) }
         work = fresh
         if isEmpty { set(open: false) }
         let reading = isOpen && (announced.map { id in work.contains { $0.id == id && $0.state == .needsYou } } ?? true)
@@ -236,13 +241,10 @@ final class Board {
         settle = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, !self.pointerInside, self.keyed == nil, self.isOpen else { return }
-            let seen = self.announced == nil ? self.work.prefix(Self.most).filter { $0.state == .done && !self.waiting.contains($0.id) } : []
             self.set(open: false)
-            // Finished work leaves once it has been looked at, not before.
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             self.announced = nil
-            try? self.store.clear(seen: seen)
             if let next = self.work.first(where: { self.waiting.contains($0.id) && $0.state != .working }) { self.announce(next) } else { self.waiting = [] }
         }
     }
@@ -277,16 +279,26 @@ final class Board {
         guard next != inbox else { return }
         try store.saveInbox(next)
         inbox = next
-        if let undo, !recent.contains(undo) { self.undo = nil }
-        reload()
+        if let undo, undo.allSatisfy({ !recent.contains($0) }) { self.undo = nil }
+        reload(quietRestore: changes.contains(where: \.restored))
     }
 
     func hideThread(_ row: Work) {
         guard let change = Dismissal(row, at: Date()) else { return }
+        hide([change])
+    }
+
+    func clearCompleted(_ rows: [Work]) {
+        hide(Dismissal.completions(rows, at: Date()))
+    }
+
+    private func hide(_ changes: [Dismissal]) {
+        guard !changes.isEmpty else { return }
         do {
-            try apply([change])
-            guard recent.contains(change) else { return }
-            undo = change
+            try apply(changes)
+            let applied = changes.filter { recent.contains($0) }
+            guard !applied.isEmpty else { return }
+            undo = applied
             undoTimer?.cancel()
             undoTimer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
@@ -296,7 +308,11 @@ final class Board {
     }
 
     func restore(_ change: Dismissal) {
-        do { try apply([change.undo]) } catch { NSSound.beep() }
+        restore([change])
+    }
+
+    func restore(_ changes: [Dismissal]) {
+        do { try apply(changes.map(\.undo)) } catch { NSSound.beep() }
     }
 
 }

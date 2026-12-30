@@ -103,6 +103,11 @@ private struct AppMenu: View {
             }
             Divider()
         }
+        let successes = board.work.filter(\.isSuccess)
+        if !successes.isEmpty {
+            Button("Clear completed") { board.clearCompleted(successes) }
+            Divider()
+        }
         // Read each time the menu opens: it can also be turned off in System Settings.
         Toggle("Open at Login", isOn: Binding(get: { Login.isOn }, set: { Login.set($0) }))
         Button("About Underway") { About.show() }
@@ -151,7 +156,8 @@ private struct Expanded: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let shown = board.shown
+            let completed = board.shown.filter { $0.grouped(at: context.date) }.sorted { $0.updated > $1.updated }
+            let shown = board.shown.filter { !$0.grouped(at: context.date) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown.prefix(Board.most)) { work in
                     Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
@@ -166,13 +172,33 @@ private struct Expanded: View {
                         .geometryGroup()
                         .transition(.opacity)
                 }
+                if let latest = completed.first {
+                    Menu {
+                        ForEach(completed) { item in
+                            Button(item.title + " — " + item.subtitle(at: context.date)) { board.open(item) }
+                                .disabled(board.door(item) == nil)
+                        }
+                        Divider()
+                        Button("Dismiss all \(completed.count)") { board.clearCompleted(completed) }
+                    } label: {
+                        HStack {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            Text("Completed · \(completed.count)").fontWeight(.semibold)
+                            Text(latest.title).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .padding(.vertical, 9)
+                    .contextMenu { AppMenu(board: board) }
+                }
                 if let undo = board.undo {
                     HStack {
-                        Text("Dismissed “\(undo.title)”").lineLimit(1)
+                        Text(undo.count == 1 ? "Dismissed “\(undo[0].title)”" : "Dismissed \(undo.count) completed tasks").lineLimit(1)
                         Spacer()
                         Button("Undo") { board.restore(undo) }
                     }.font(.system(size: 13)).padding(.vertical, 8)
-                } else if shown.isEmpty && !board.recent.isEmpty {
+                } else if shown.isEmpty && completed.isEmpty && !board.recent.isEmpty {
                     Menu("Recently Dismissed") {
                         ForEach(board.recent) { change in
                             Button("Restore “\(change.title)”") { board.restore(change) }

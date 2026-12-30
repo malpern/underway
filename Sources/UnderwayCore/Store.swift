@@ -39,11 +39,21 @@ public struct Store: Sendable {
         try locked { try JSONEncoder().encode(inbox).write(to: inboxFile, options: .atomic) }
     }
 
-    public func all() -> [Work] {
+    private func reports() -> [Work] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }
+    }
+
+    public func all() -> [Work] {
         let time = now()
-        return Work.inOrder(files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }
-            .filter { $0.isVisible(at: time) }, now: time)
+        return Work.inOrder(reports().filter { $0.isVisible(at: time) }, now: time)
+    }
+
+    /// Only the island cleans up. Listing work from the command line stays read-only.
+    public func pruneCompleted() throws {
+        let time = now()
+        let expired = reports().filter { $0.isSuccess && time.timeIntervalSince($0.updated) >= 86400 }
+        if !expired.isEmpty { try clear(seen: expired) }
     }
 
     public func find(_ name: String) throws -> Work {

@@ -123,7 +123,7 @@ public extension Work {
             // A dismissible blocker cannot stand in for a pending permission.
             if work.state == .stuck && agent.state == .needsYou { return work }
             // Finished work says it all, unless its agent has moved on to something else.
-            if work.state != .done || agent.isYourTurn == true { covered.insert(id) }
+            if work.state != .done || (agent.isYourTurn == true && agent.updated <= work.updated) { covered.insert(id) }
             var work = work
             (work.place, work.link) = (agent.place, agent.link ?? work.link)
             guard work.state == .working else { return work }

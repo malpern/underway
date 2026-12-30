@@ -104,7 +104,7 @@ private func answer(mini: [[String: Any]] = [], air: [[String: Any]] = [], airSt
                                  asked("claude:asked-last", "active", quiet: 30, ago: 60)]), now: start)
     let finished = reported(.done, session: nil, updated: start - 600)
     #expect(Work.together([finished], watch.work, now: start).map(\.id)
-        == ["claude:asked-last", "claude:asked-first", "claude:just-stopped", "claude:quiet", "outcome", "claude:waited-long"])
+        == ["claude:asked-last", "claude:asked-first", "claude:just-stopped", "claude:quiet", "claude:waited-long", "outcome"])
     // A finish is news for a moment.
     #expect(Work.together([reported(.done, session: nil)], watch.work, now: start).first?.id == "outcome")
 }
@@ -386,4 +386,12 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(!inbox.acknowledges(new.undo))
     inbox.apply(new.undo)
     #expect(inbox.visible([row], prompts: [:]) == [row])
+}
+
+@Test func aNewerTurnStaysVisibleBesideAnOldFinish() {
+    let finish = reported(.done, session: "claude:1")
+    let turn = seen(true, updated: start + 60)
+    var linked = finish
+    linked.place = turn.place
+    #expect(Work.together([finish], [turn], now: start + 120) == [turn, linked])
 }

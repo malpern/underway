@@ -11,6 +11,7 @@ public struct Desk: Codable, Equatable, Sendable {
     public var work: [Work]
     /// Missing on Macs that only support dismissing blocked alerts.
     public var inbox: Inbox?
+    public var supportsGroups: Bool?
     public var modeServer: UUID?
     public var modeReply: ModeReply?
     public var prompts: [String: Date]?
@@ -60,6 +61,15 @@ public struct Letter: Sendable {
         Letter("inbox-" + UUID().uuidString, try JSONEncoder().encode(change))
     }
     public var change: Dismissal? { name.hasPrefix("inbox-") ? read(Dismissal.self) : nil }
+
+    public static func batch(_ changes: [Dismissal]) throws -> Letter {
+        Letter("completed-" + UUID().uuidString, try JSONEncoder().encode(changes))
+    }
+    public var batch: [Dismissal]? {
+        guard name.hasPrefix("completed-"), let changes = read([Dismissal].self),
+              changes.allSatisfy({ $0.finished != nil }) else { return nil }
+        return changes
+    }
 
     public static func dismissal(_ block: Work.Block) throws -> Letter {
         Letter("dismiss-\(UUID().uuidString)", try JSONEncoder().encode(block))

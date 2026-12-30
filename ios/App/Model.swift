@@ -105,7 +105,7 @@ final class Model {
     private var pending: [Dismissal] = []
     private var hiddenBlocks: Set<Work.Block> = []
     private(set) var recent: [Dismissal] = []
-    private(set) var undo: Dismissal?
+    private(set) var undo: [Dismissal]?
     private(set) var dismissed = 0
     private var timeout: Task<Void, Never>?
 
@@ -138,13 +138,18 @@ final class Model {
         let visible = inbox.visible(desk.work, prompts: desk.prompts ?? [:]).filter { item in
             item.isVisible(at: now) && item.block.map { !hiddenBlocks.contains($0) } != false
         }
+        let grouped = visible.filter { $0.grouped(at: now) }.sorted { $0.updated > $1.updated }
+        if completed != grouped { completed = grouped }
         if work != visible { work = visible }
         recent = inbox.recent(at: now)
-        if let undo, !recent.contains(undo) { self.undo = nil }
+        if let undo, undo.allSatisfy({ !recent.contains($0) }) { self.undo = nil }
     }
 
+    var supportsGroups: Bool { desk?.supportsGroups == true }
+    private(set) var completed: [Work] = []
+
     func canDismiss(_ row: Work) -> Bool {
-        row.state != .needsYou && (desk?.inbox != nil || row.block != nil)
+        row.state != .needsYou && (!row.isSuccess || supportsGroups) && (desk?.inbox != nil || row.block != nil)
     }
 
     func dismiss(_ row: Work) {
@@ -153,9 +158,19 @@ final class Model {
             if let block = row.block { dismissLegacy(block) }
             return
         }
-        send(change)
+        hide([change])
+    }
+
+    func clearCompleted(_ rows: [Work]) {
+        guard supportsGroups else { return }
+        hide(Dismissal.completions(rows, at: Date()))
+    }
+
+    private func hide(_ changes: [Dismissal]) {
+        guard !changes.isEmpty else { return }
+        send(changes)
         dismissed += 1
-        undo = change
+        undo = changes
         timeout?.cancel()
         timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
@@ -163,16 +178,18 @@ final class Model {
         }
     }
 
-    func restore(_ change: Dismissal) { send(change.undo) }
+    func restore(_ change: Dismissal) { restore([change]) }
+    func restore(_ changes: [Dismissal]) { send(changes.map(\.undo)) }
 
-    private func send(_ change: Dismissal) {
-        pending.append(change)
+    private func send(_ changes: [Dismissal]) {
+        guard let change = changes.first else { return }
+        pending.append(contentsOf: changes)
         refresh()
         Task {
             do {
-                try await cloud.leave(Letter.change(change))
+                try await cloud.leave(changes.count == 1 ? Letter.change(change) : Letter.batch(changes))
             } catch {
-                pending.removeAll { $0 == change }
+                pending.removeAll { changes.contains($0) }
                 refresh()
                 note = Note(title: change.restored ? "Couldn’t restore thread" : "Couldn’t dismiss thread",
                             text: "Check your iCloud connection and try again.")
