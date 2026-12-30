@@ -593,3 +593,16 @@ private actor SlowMail: Mailbox {
     else { Issue.record("Handoff was left on screen"); return }
     #expect(next.id == original.id)
 }
+
+@MainActor @Test func handoffOffersAreCheckedBeforeARequestCanExpireWithoutAPush() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = Store(folder: root.appending(path: "work"))
+    let board = Board(store: store, tell: { _ in })
+    let link = PhoneLink(.init(team: "T", topic: "test"), board: board, store: store, mail: FakeMail())
+    #expect(link.pollInterval(at: start) == 300)
+    board.checkpoints.refresh(["claude:" + UUID().uuidString: "/fixture"], prompts: [:])
+    #expect(link.pollInterval(at: start) < 15)
+    board.checkpoints.refresh([:], prompts: [:])
+    #expect(link.pollInterval(at: start) == 300)
+}

@@ -69,6 +69,14 @@ final class PhoneLink {
         save()
     }
 
+    func pollInterval(at now: Date) -> TimeInterval {
+        let asking = board.work.contains { $0.state == .needsYou && $0.question != nil }
+        // A phone request has only 45 seconds. A delayed push must not
+        // leave an offered handoff waiting for the five-minute idle poll.
+        let handoff = !board.checkpoints.offers.isEmpty || board.checkpoints.running != nil
+        return phone.patience(isAsking: asking || handoff, now: now)
+    }
+
     func start() {
         Task { [weak self, board] in
             for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity) }) {
@@ -82,10 +90,9 @@ final class PhoneLink {
             // News held back for pace, a card due to leave, and anything iCloud forgot to mention.
             while let self {
                 self.send()
-                let isAsking = self.board.work.contains { $0.state == .needsYou && $0.question != nil }
                 // Looking leaves the work as well. Otherwise leave whatever changed while the last was on its way.
                 let now = Date()
-                if now.timeIntervalSince(self.lookedAt) > self.phone.patience(isAsking: isAsking, now: now) { await self.look() } else { await self.share() }
+                if now.timeIntervalSince(self.lookedAt) > self.pollInterval(at: now) { await self.look() } else { await self.share() }
                 try? await Task.sleep(for: .seconds(15))
             }
         }
@@ -187,12 +194,23 @@ final class PhoneLink {
                 for letter in letters where letter.name.hasPrefix("isolated-") {
                     Task { [weak self] in
                         guard let self, let request = letter.read(IsolatedRequest.self) else { return }
+                        let preview = request.action == "preview"
+                        if preview {
+                            if Date().timeIntervalSince1970 - request.issued >= 45 {
+                                phoneLog.notice("Preview received after the request deadline")
+                            } else {
+                                phoneLog.notice("Preview received")
+                            }
+                        }
                         let progress = Task {
                             if request.action == "takeover" { await showTaskProgress(request) }
                         }
                         defer { progress.cancel() }
                         guard let reply = await board.checkpoints.isolated(
-                            letter, directories: board.localProjects) else { return }
+                            letter, directories: board.localProjects) else {
+                            if preview { phoneLog.notice("Preview ignored by request validation") }
+                            return
+                        }
                         if board.checkpoints.running?.request.id != request.id,
                            board.handoff?.id == "handoff:" + request.id.uuidString { board.handoff = nil }
                         store.recordHandoff(request, result: reply.result, started: Date(timeIntervalSince1970: request.issued))
@@ -207,6 +225,10 @@ final class PhoneLink {
                         }
                         do {
                             try await mail.leave(reply.letter())
+                            if preview {
+                                if reply.result.problem == nil { phoneLog.notice("Preview delivered to iCloud") }
+                                else { phoneLog.notice("Preview refusal delivered to iCloud") }
+                            }
                             cleanup[reply.name] = Date() + 900
                         } catch { phoneLog.error("Could not deliver the isolated result.") }
                         await share()
