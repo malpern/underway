@@ -9,6 +9,7 @@ struct Herd: Decodable, Sendable {
         var shortName: String
         /// The Mac that answers, which is this one.
         var isWatcher: Bool
+        var lastUpdated: Date?
         var state: String
         var sessions: [Session]
         var retiredSessions: [String]?
@@ -56,6 +57,7 @@ public struct HerdWatch: Sendable {
     public private(set) var work: [Work] = []
     /// It should answer and doesn't. Said, because an empty list would look like nobody is working.
     public private(set) var isLost = false
+    public private(set) var watcherUpdated: Date?
     public private(set) var localDirectories: [String: String] = [:]
     private var hasHeard = false
     /// Since when it hasn't answered.
@@ -68,6 +70,7 @@ public struct HerdWatch: Sendable {
     public mutating func hear(_ data: Data, now: Date) throws {
         let live = try Herd(data).machines.filter { $0.state == "live" }
         localDirectories = [:]
+        watcherUpdated = live.first(where: { $0.isWatcher })?.lastUpdated
         let counts = Dictionary(grouping: live.flatMap(\.sessions), by: \.id)
         for machine in live where machine.isWatcher {
             for session in machine.sessions where session.needs == nil && ["active", "waiting"].contains(session.state) {

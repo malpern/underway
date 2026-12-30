@@ -813,3 +813,42 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     offer.extraUsage = nil
     #expect(rows.allSatisfy { HandoffRehearsal.labeled($0, offer: offer) == $0 })
 }
+
+@MainActor @Test func missedRefreshKeepsOnlyUnexpiredOffersForTheSameProject() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let board = Board(store: Store(folder: folder), tell: { _ in })
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: []), now: start)
+    let trial = HandoffRehearsal(run: UUID(), started: start.timeIntervalSince1970)
+    let rows = trial.rows(at: start, base: folder)
+    board.see(watch, rehearsals: rows)
+    let paths = board.localProjects
+    let id = rows[0].0.id
+    let data = #"{"remaining":5,"alternate":60,"validUntil":1800000210,"token":"sample"}"#
+    let offer = try JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
+    let news = [id: offer]
+    board.finishScan(news, paths: paths, now: start)
+    #expect(board.lowCapacity == news)
+    board.finishScan(nil, paths: paths, now: start + 120)
+    #expect(board.lowCapacity == news)
+    #expect(board.nextScan == start + 135)
+    board.finishScan(nil, paths: paths, now: start + 210)
+    #expect(board.lowCapacity.isEmpty)
+    board.finishScan(news, paths: paths, now: start)
+    board.finishScan([:], paths: paths, now: start + 120)
+    #expect(board.lowCapacity.isEmpty)
+    board.finishScan(news, paths: paths, now: start)
+    board.see(watch, rehearsals: trial.rows(at: start, base: folder.appending(path: "other")))
+    board.finishScan(nil, paths: paths, now: start + 120)
+    #expect(board.lowCapacity.isEmpty)
+}
+
+@Test func scanClockUsesOnlyTheLocalWatcher() throws {
+    var watch = HerdWatch()
+    let data = #"{"machines":[{"shortName":"Other","state":"live","isWatcher":false,"sessions":[],"lastUpdated":"2026-01-02T00:00:00Z"},{"shortName":"Local","state":"live","isWatcher":true,"sessions":[],"lastUpdated":"2026-01-01T00:00:00Z"}]}"#
+    try watch.hear(Data(data.utf8), now: start)
+    #expect(watch.watcherUpdated?.ISO8601Format() == "2026-01-01T00:00:00Z")
+    try watch.hear(answer(), now: start)
+    #expect(watch.watcherUpdated == nil)
+}
