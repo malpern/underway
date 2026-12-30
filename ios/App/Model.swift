@@ -434,6 +434,10 @@ final class Model {
     }
 
     func handOver(_ reply: IsolatedReply, selected: Set<Int>, excluded: Set<Int>, conversation: Bool) {
+        if let deadline = reply.result.previewExpiresAt, Date().timeIntervalSince1970 >= deadline {
+            isolatedMessage = "Review expired. Review the task again."
+            return
+        }
         guard supportsTask, canApply(reply), var request = IsolatedRequest(takingOver: reply,
               selected: selected.sorted(), excluding: excluded.sorted(), at: Date()) else {
             isolatedMessage = "This task changed. Reopen Handoff."
@@ -487,6 +491,7 @@ final class Model {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    private var expiredSample = false
     private var sampleChats: [UUID: SuccessorChat] = [:]
     #endif
 
@@ -560,7 +565,12 @@ final class Model {
             let preview = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1" ?
                 data.replacingOccurrences(of: "Claude Max", with: "Codex personal")
                     .replacingOccurrences(of: "ChatGPT personal", with: "Claude personal") : data
-            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(preview.utf8)) {
+            if var value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(preview.utf8)) {
+                if request.taskMode == true && request.action == "preview" {
+                    let expire = ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1" && !expiredSample
+                    value.previewExpiresAt = Date().timeIntervalSince1970 + (expire ? -1 : 300)
+                    expiredSample = true
+                }
                 accept(IsolatedReply(request, value))
             }
             return

@@ -190,6 +190,9 @@ struct WorkList: View {
                         Text(row.title).font(.headline)
                         Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
                     }
+                    if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
+                        Section { Text(verbatim: message).foregroundStyle(.secondary) }
+                    }
                     if let offer = model.capacity(row, at: Date()), model.isolatedPending == nil,
                        model.isolatedReply?.result.scope == nil, model.isolatedReply?.result.chat == nil {
                         Section("Handoff available") {
@@ -269,9 +272,13 @@ struct WorkList: View {
                 Text(pending.session != row.session ? "Another request is in progress." :
                      ["keep","wait"].contains(pending.action) ? "Saving your choice…" :
                      pending.action == "takeover" ? (model.taskProgress ?? "Waiting for the Mac to accept the task…") :
-                     pending.action == "preview" ? "Checking accounts and preparing the preview…" :
+                     pending.action == "preview" ? "Waiting for the Mac to return the preview…" :
                      pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
                      "Waiting for the Mac and \(destination)…")
+                if pending.session == row.session && pending.action == "preview" {
+                    Text(Date(timeIntervalSince1970: pending.issued), style: .timer)
+                        .monospacedDigit().foregroundStyle(.secondary).accessibilityLabel("Time waiting for preview")
+                }
                 if pending.session == row.session && pending.action == "takeover" {
                     Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
                     Text("Stopping preserves changes already applied.")
@@ -298,7 +305,9 @@ struct WorkList: View {
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let files = reply.result.taskFiles {
-            TaskConsent(model: model, reply: reply, destination: destination, files: files).id(reply.id)
+            TaskConsent(model: model, reply: reply, destination: destination, files: files) {
+                model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
+            }.id(reply.id)
         } else if taskMode, let reply = model.isolatedReply, reply.session == row.session,
                   let projects = reply.result.projects, !projects.isEmpty {
             Section("Choose the personal project for this task") {
@@ -420,7 +429,6 @@ struct WorkList: View {
             }
             Section("Draft from \(destination)") {
                 Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
-                if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 Toggle("Preview a changed file", isOn: $includeFile)
                     .accessibilityIdentifier("preview-file")
                 if includeFile {
@@ -711,6 +719,8 @@ private struct TaskConsent: View {
     let reply: IsolatedReply
     let destination: String
     let files: [String]
+    let refresh: () -> Void
+    @State private var expired = false
     @State private var selected = Set<Int>()
     @State private var excluded = Set<Int>()
     @State private var stopped = false
@@ -719,7 +729,7 @@ private struct TaskConsent: View {
     @State private var saveChat = true
 
     private var ready: Bool {
-        stopped && model.canApply(reply) && excluded.count < files.count &&
+        !expired && stopped && model.canApply(reply) && excluded.count < files.count &&
         (reply.result.excerpts ?? []).enumerated().contains { selected.contains($0.offset) && $0.element.hasPrefix("Request\n") }
     }
 
@@ -752,8 +762,27 @@ private struct TaskConsent: View {
                 if saveChat { Text("Keep selected excerpts and the result on your Mac for seven days. Follow-up messages do not grant further edits.") }
             }
             Text("One approval covers up to 64 files, 12 steps and 10 minutes. No shell, tests or deployments. Subscription limits and extra usage may apply.")
+            if let seconds = result.previewExpiresAt {
+                let deadline = Date(timeIntervalSince1970: seconds)
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let elapsed = tick.date >= deadline
+                    Group {
+                        if elapsed {
+                            Text("Review expired. A fresh review includes all eligible files again. Recheck exclusions before sharing.")
+                        } else {
+                            Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
+                        }
+                    }.foregroundStyle(.secondary)
+                    .onChange(of: elapsed, initial: true) { _, value in
+                        if value { expired = true; stopped = false; confirming = false }
+                    }
+                }
+                if expired {
+                    Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
+                }
+            }
             Toggle("I stopped the original agent and checked that no other writers or operations are running.", isOn: $stopped)
-                .accessibilityIdentifier("task-stopped")
+                .accessibilityIdentifier("task-stopped").disabled(expired)
             if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
             Button("Continue in \(destination)") { confirming = true }
                 .accessibilityIdentifier("task-continue")

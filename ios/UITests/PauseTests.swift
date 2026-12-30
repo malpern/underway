@@ -303,13 +303,19 @@ extension PauseTests {
     }
 
     @MainActor
-    private func exerciseTaskAndChat(reverse: Bool) throws {
+    func testExpiredTaskReview() throws {
+        try exerciseTaskAndChat(reverse: false, expired: true)
+    }
+
+    @MainActor
+    private func exerciseTaskAndChat(reverse: Bool, expired: Bool = false) throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
         for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW", "TASK_PREVIEW"] {
             app.launchEnvironment[key] = "1"
         }
+        if expired { app.launchEnvironment["EXPIRED_PREVIEW"] = "1" }
         if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
         app.launch()
         defer { app.terminate() }
@@ -321,6 +327,18 @@ extension PauseTests {
         let review = app.buttons["Review entire task"]
         if !review.isHittable { app.swipeUp() }
         review.tap()
+        if expired {
+            let refresh = app.buttons["task-refresh"]
+            for _ in 0..<3 where !refresh.isHittable { app.swipeUp() }
+            XCTAssertTrue(refresh.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["task-continue"].isEnabled)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+            refresh.tap()
+            XCTAssertTrue(refresh.waitForNonExistence(timeout: 4))
+            app.swipeDown()
+        }
         func toggle(_ id: String) {
             let control = app.switches[id].firstMatch
             if !control.exists || !control.isHittable { app.swipeUp() }
