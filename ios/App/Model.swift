@@ -28,9 +28,10 @@ final class Model {
     func follow() async {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
             let rows = ["Unit conversion", "Export layout"].map { title in
                 let stamp = Date() - 240
-                var row = Work(id: "claude:" + UUID().uuidString, title: title, agent: "Claude",
+                var row = Work(id: (reverse ? "codex:" : "claude:") + UUID().uuidString, title: title, agent: reverse ? "Codex" : "Claude",
                                steps: [], step: 0, line: "", state: .working, question: nil, started: stamp, updated: stamp)
                 row.session = row.id
                 row.isYourTurn = true
@@ -55,6 +56,11 @@ final class Model {
                 sample.taskHandoff = ProcessInfo.processInfo.environment["TASK_PREVIEW"] == "1"
                 sample.checkpointOffers = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, UUID()) })
                 reach = .fine
+            }
+            if ProcessInfo.processInfo.environment["CONTINUITY_PREVIEW"] == "1" {
+                sample.continuity = true
+                sample.lowCapacity = [rows[0].id: CapacityOffer(token: "test", remaining: 5, alternate: 68,
+                    reset: Date().timeIntervalSince1970 + 7200, validUntil: Date().timeIntervalSince1970 + 200)]
             }
             receive(sample)
             return
@@ -138,7 +144,7 @@ final class Model {
                 accept(reply)
             } else if let stored = UserDefaults.standard.data(forKey: "isolated.request"),
                       let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: stored),
-                      reply.matches(prior), (prior.action == "continue" && reply.result.answer != nil) || prior.action == "apply" || prior.action == "takeover" {
+                      reply.matches(prior), (prior.action == "continue" && (reply.result.answer != nil || reply.result.chat != nil)) || prior.action == "apply" || prior.action == "takeover" {
                 // Restore recent drafts on relaunch, never a preview or authorization.
                 if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
                     recovered[reply.session] = (stamp, reply)
@@ -330,13 +336,68 @@ final class Model {
     private var restoredTask = false
     private(set) var taskProgress: String?
     private(set) var stoppingTask = false
+    private(set) var conversationList: [ConversationInfo]?
+    private(set) var dialogue: SuccessorChat?
+    private(set) var chatMessage: String?
+    private var suppressed: [String: String] = [:]
+    var supportsContinuity: Bool { desk?.continuity == true }
+
+    func capacity(_ row: Work, at now: Date) -> CapacityOffer? {
+        guard supportsContinuity, reach == .fine, !isPartial, row.state == .working, row.place == nil,
+              row.question == nil, row.isCompacting != true, let key = row.session,
+              desk?.checkpointOffers?[key] != nil, let offer = desk?.lowCapacity?[key],
+              suppressed[key] != offer.token, offer.current(at: now) else { return nil }
+        return offer
+    }
+
+    func decline(_ row: Work, wait: Bool) {
+        guard let server = desk?.checkpointServer, let key = row.session, let offer = desk?.checkpointOffers?[key],
+              let current = capacity(row, at: Date()), isolatedPending == nil else { return }
+        sendIsolated(IsolatedRequest(operation: wait ? "wait" : "keep", server: server,
+                                     session: key, offer: offer, scope: current.token, at: Date()))
+    }
+
+    func conversations(_ info: ConversationInfo? = nil, sending note: String? = nil, recover: Bool = false) {
+        guard supportsContinuity, reach == .fine, let server = desk?.checkpointServer,
+              isolatedPending == nil else {
+            chatMessage = "Check your Mac connection and finish any pending request."
+            return
+        }
+        chatMessage = nil
+        if info == nil { conversationList = nil; dialogue = nil }
+        if note == nil && !recover { dialogue = nil }
+        let action = info == nil ? "conversations" : (recover ? "recover" : (note == nil ? "open" : "respond"))
+        sendIsolated(IsolatedRequest(operation: action, server: server, info: info, note: note, at: Date()))
+    }
+
     var supportsTask: Bool { desk?.taskHandoff == true }
     var supportsIsolation: Bool { desk?.isolatedReview == true }
 
     private func accept(_ reply: IsolatedReply) {
-        let takeover = isolatedPending?.action == "takeover"
+        let pending = isolatedPending
+        let takeover = pending?.action == "takeover"
         isolatedPending = nil
-        if takeover || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
+        if let request = pending, ["conversations","open","recover","respond"].contains(request.action) {
+            chatMessage = reply.result.problem
+            if let list = reply.result.conversations { conversationList = list }
+            if let chat = reply.result.chat, chat.info.id == request.ticket {
+                dialogue = chat
+                if let i = conversationList?.firstIndex(where: { $0.id == chat.info.id }) {
+                    conversationList?[i] = chat.info
+                }
+            }
+            return
+        }
+        if let request = pending, ["keep","wait"].contains(request.action), reply.result.progress == "Saved" {
+            suppressed[request.session] = request.scope
+            isolatedMessage = request.action == "wait" ? "Saved for later." : "Offer dismissed."
+            return
+        }
+        if let chat = reply.result.chat { dialogue = chat }
+        if reply.result.chat != nil || reply.result.finished == true, let token = pending?.window {
+            suppressed[reply.session] = token
+        }
+        if takeover || reply.result.chat != nil || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
             isolatedReply = reply
             isolatedMessage = reply.result.problem
@@ -360,12 +421,14 @@ final class Model {
         sendIsolated(request)
     }
 
-    func handOver(_ reply: IsolatedReply, selected: Set<Int>, excluded: Set<Int>) {
-        guard supportsTask, canApply(reply), let request = IsolatedRequest(takingOver: reply,
+    func handOver(_ reply: IsolatedReply, selected: Set<Int>, excluded: Set<Int>, conversation: Bool) {
+        guard supportsTask, canApply(reply), var request = IsolatedRequest(takingOver: reply,
               selected: selected.sorted(), excluding: excluded.sorted(), at: Date()) else {
             isolatedMessage = "This task changed. Reopen Handoff."
             return
         }
+        request.conversation = supportsContinuity && conversation ? true : nil
+        request.window = desk?.lowCapacity?[request.session]?.token
         recovered[reply.session] = nil
         sendIsolated(request)
     }
@@ -388,7 +451,7 @@ final class Model {
         }
     }
 
-    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil, taskMode: Bool = false) {
+    func isolated(_ row: Work, selected: [Int]? = nil, includeFile: Bool = false, projectKey: String? = nil, fileKey: String? = nil, taskMode: Bool = false, conversation: Bool = false) {
         guard let key = row.session, let server = desk?.checkpointServer,
               let offer = desk?.checkpointOffers?[key], reach == .fine,
               supportsIsolation, isolatedPending == nil, checkpoint == nil,
@@ -404,8 +467,10 @@ final class Model {
                   selected.allSatisfy({ items.indices.contains($0) }),
                   selected.contains(where: { items[$0].hasPrefix("Request\n") }) else { return }
         }
-        let request = IsolatedRequest(server: server, session: key, offer: offer, at: Date(),
+        var request = IsolatedRequest(server: server, session: key, offer: offer, at: Date(),
                                       preview: selected == nil ? nil : isolatedReply, indices: selected ?? [], includeFile: includeFile, projectKey: projectKey, fileKey: fileKey, taskMode: taskMode)
+        request.conversation = supportsContinuity && conversation ? true : nil
+        request.window = desk?.lowCapacity?[request.session]?.token
         sendIsolated(request)
     }
 
@@ -413,10 +478,27 @@ final class Model {
         stoppingTask = false
         taskProgress = nil
         isolatedPending = request
-        isolatedReply = nil
+        if !["open","recover","respond","conversations"].contains(request.action) { isolatedReply = nil }
         isolatedMessage = nil
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" {
+            if ProcessInfo.processInfo.environment["CONTINUITY_PREVIEW"] == "1",
+               request.conversation == true || request.action == "respond" || request.action == "open" || request.action == "conversations" {
+                let reverse = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1"
+                let info = ConversationInfo(id: request.ticket ?? UUID(), revision: UUID(), provider: reverse ? "claude" : "codex",
+                    project: "Units", destination: reverse ? "Claude personal" : "Codex personal", session: request.session, updated: Date().timeIntervalSince1970)
+                var result = IsolatedResult(problem: "")
+                result.problem = nil
+                if request.action == "conversations" {
+                    result.conversations = recovered.values.compactMap { $0.1.result.chat?.info }
+                } else {
+                    var messages = ["Convert kilograms to grams.", "I will use a factor of 1000."]
+                    if let note = request.note { messages += [note, "Three kilograms is 3000 grams."] }
+                    result.chat = SuccessorChat(info: info, messages: messages, pending: false)
+                }
+                accept(IsolatedReply(request, result))
+                return
+            }
             let data: String
             if request.action == "takeover" {
                 guard request.excluded == [2], request.indices == [0], request.stopped == true else { return }
@@ -436,20 +518,26 @@ final class Model {
                 #"{"scope":"test","source":"Claude Max · Sample","destination":"ChatGPT personal · Sample","excerpts":["Request\nConvert kilograms to grams.","Response\nA conversion test failed."]}"# :
                 #"{"answer":"Proposed change: multiply kilograms by 1000."}"#
             }
-            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(data.utf8)) {
+            let preview = ProcessInfo.processInfo.environment["REVERSE_PREVIEW"] == "1" ?
+                data.replacingOccurrences(of: "Claude Max", with: "Codex personal")
+                    .replacingOccurrences(of: "ChatGPT personal", with: "Claude personal") : data
+            if let value = try? JSONDecoder().decode(IsolatedResult.self, from: Data(preview.utf8)) {
                 accept(IsolatedReply(request, value))
             }
             return
         }
         #endif
-        if request.action != "preview" {
+        if ["continue","apply","takeover"].contains(request.action) {
             UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: "isolated.request")
         }
         Task {
             do { try await cloud.leave(request.letter()) }
             catch {
                 if isolatedPending?.id == request.id {
-                    if request.action == "takeover" {
+                    if ["open","recover","respond","conversations"].contains(request.action) {
+                        isolatedPending = nil
+                        chatMessage = "No confirmation. Reopen the conversation before trying again."
+                    } else if request.action == "takeover" {
                         taskProgress = "Delivery uncertain. Keep the original agent stopped until the Mac confirms."
                     } else {
                         isolatedPending = nil
@@ -468,11 +556,13 @@ final class Model {
             if isolatedPending?.id == request.id {
                 isolatedPending = nil
                 isolatedMessage = "The Mac hasn’t confirmed the result. Check before retrying."
+                if ["open","recover","respond","conversations"].contains(request.action) { chatMessage = isolatedMessage }
             }
         }
     }
 
     func clearDraft() {
+        if let openSession { recovered[openSession] = nil }
         presentedServer = desk?.checkpointServer
         presentedOffer = openSession.flatMap { desk?.checkpointOffers?[$0] }
         isolatedReply = nil

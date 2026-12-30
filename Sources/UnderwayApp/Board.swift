@@ -58,6 +58,41 @@ final class Board {
 
     private var directories: [String: String] = [:]
     let checkpoints = CheckpointRequests()
+    private(set) var lowCapacity: [String: CapacityOffer] = [:]
+    private var lastScan = Date.distantPast
+    private var scanning = false
+
+    #if DEBUG
+    func showSampleOffer() {
+        guard let id = work.compactMap(\.session).first else { return }
+        let data = #"{"token":"sample","remaining":5,"alternate":65,"validUntil":\#(Date().timeIntervalSince1970 + 180)}"#
+        lowCapacity[id] = try? JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
+    }
+    #endif
+
+    func monitorCapacity() {
+        let now = Date()
+        let paths = localProjects
+        lowCapacity = lowCapacity.filter { paths[$0.key] != nil && $0.value.current(at: now) }
+        guard !scanning, !paths.isEmpty, IsolatedHelper.supportsContinuity,
+              now.timeIntervalSince(lastScan) >= 120 else { return }
+        scanning = true
+        lastScan = now
+        var request = IsolatedRequest(operation: "scan", server: checkpoints.server, at: now)
+        request.candidates = Array(paths.keys.sorted().prefix(64))
+        Task {
+            defer { scanning = false }
+            let result = try? await IsolatedHelper.installed.run(request, URL.homeDirectory.path)
+            let current = localProjects
+            lowCapacity = (result?.offers ?? [:]).filter {
+                current[$0.key] != nil && current[$0.key] == paths[$0.key] && $0.value.current(at: Date())
+            }
+        }
+    }
+
+    func clearOffer(_ request: IsolatedRequest) {
+        if (request.window ?? request.scope) == lowCapacity[request.session]?.token { lowCapacity[request.session] = nil }
+    }
     var localProjects: [String: String] {
         guard !isPartial else { return [:] }
         let eligible = Set(work.filter { $0.state == .working && $0.place == nil && $0.isCompacting != true &&

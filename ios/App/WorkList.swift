@@ -2,11 +2,13 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var showConversations = false
     @State private var taskMode = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
     @State private var handoff: Work?
     @State private var permissions: Work?
+    @State private var offersExpanded = false
     @State private var pausedExpanded = false
     @State private var expanded = false
     @State private var showingRecent = false
@@ -29,6 +31,43 @@ struct WorkList: View {
                     }
                     if model.isPartial, !model.work.isEmpty {
                         Text("Little Herd isn’t answering on your Mac, so some tasks may be missing.").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if model.supportsContinuity {
+                        TimelineView(.periodic(from: .now, by: 20)) { tick in
+                            let offered = model.work.filter { model.capacity($0, at: tick.date) != nil }
+                            if !offered.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if offered.count > 1 {
+                                        Button {
+                                            offersExpanded.toggle()
+                                        } label: {
+                                            HStack {
+                                                Label("Handoffs available · \(offered.count)", systemImage: "arrow.left.arrow.right")
+                                                    .foregroundStyle(Tint.amber)
+                                                Spacer()
+                                                Image(systemName: offersExpanded ? "chevron.up" : "chevron.down")
+                                                    .foregroundStyle(.secondary)
+                                            }.contentShape(.rect)
+                                        }.buttonStyle(.plain)
+                                        .accessibilityValue(offersExpanded ? "Expanded" : "Collapsed")
+                                    }
+                                    if offered.count == 1 || offersExpanded {
+                                        ForEach(offered) { item in
+                                            if let offer = model.capacity(item, at: tick.date) {
+                                                Button { showHandoff(item) } label: {
+                                                    VStack(alignment: .leading, spacing: 4) {
+                                                        Label("Handoff available", systemImage: "arrow.left.arrow.right")
+                                                            .font(.subheadline.weight(.semibold)).foregroundStyle(Tint.amber)
+                                                        Text(verbatim: item.title).font(.headline).foregroundStyle(.primary)
+                                                        CapacityLine(row: item, offer: offer)
+                                                    }
+                                                }.buttonStyle(.plain).accessibilityIdentifier("capacity-offer")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     let completed = model.completed
                     let paused = model.paused
@@ -102,6 +141,11 @@ struct WorkList: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        if model.supportsContinuity {
+                            Button("Handoff conversations", systemImage: "bubble.left.and.bubble.right") {
+                                showConversations = true
+                            }.disabled(model.isolatedPending != nil)
+                        }
                         if model.reach == .fine {
                             Toggle("Show the card today", systemImage: "platter.filled.top.iphone", isOn: Binding { !model.isHidden } set: { model.showCard($0) })
                         }
@@ -133,12 +177,29 @@ struct WorkList: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 1), value: model.work)
         .alert(model.note?.title ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) {} message: { Text(model.note?.text ?? "") }
         .sheet(isPresented: $isCheckingStatus) { Status(model: model) }
+        .sheet(isPresented: $showConversations) {
+            NavigationStack {
+                ConversationList(model: model)
+                    .toolbar { Button("Done") { showConversations = false } }
+            }
+        }
         .sheet(item: $handoff) { row in
             NavigationStack {
                 List {
                     Section {
                         Text(row.title).font(.headline)
                         Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                    }
+                    if let offer = model.capacity(row, at: Date()), model.isolatedPending == nil,
+                       model.isolatedReply?.result.scope == nil, model.isolatedReply?.result.chat == nil {
+                        Section("Handoff available") {
+                            CapacityLine(row: row, offer: offer)
+                            if offer.remaining <= 2 {
+                                Text("Save progress and reach a safe stopping point before handing off edits.")
+                            }
+                            Button("Keep working") { model.decline(row, wait: false) }
+                            Button("Wait for reset") { model.decline(row, wait: true) }
+                        }
                     }
                     if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
                         isolatedSection(row)
@@ -203,9 +264,10 @@ struct WorkList: View {
     @ViewBuilder
     private func isolatedSection(_ row: Work) -> some View {
         let destination = row.provider == .claude ? "Codex" : "Claude"
-        if let pending = model.isolatedPending {
+        if let pending = model.isolatedPending, !["respond","open","recover","conversations"].contains(pending.action) {
             Section {
                 Text(pending.session != row.session ? "Another request is in progress." :
+                     ["keep","wait"].contains(pending.action) ? "Saving your choice…" :
                      pending.action == "takeover" ? (model.taskProgress ?? "Waiting for the Mac to accept the task…") :
                      pending.action == "preview" ? "Checking accounts and preparing the preview…" :
                      pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
@@ -219,9 +281,19 @@ struct WorkList: View {
                   let summary = reply.result.taskSummary {
             let changes = reply.result.changed ?? []
             Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
+                if let info = reply.result.chatRef {
+                    NavigationLink("Open conversation") { Dialogue(model: model, initial: info) }
+                }
                 Text(verbatim: summary).textSelection(.enabled)
                 ForEach(changes, id: \.self) { name in Text(verbatim: name) }
                 Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
+                Button("Review current work") { model.clearDraft() }
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let chat = reply.result.chat {
+            Section("New conversation") {
+                NavigationLink("Open conversation") { Dialogue(model: model, initial: chat.info) }
+                Text("You can return from Handoff conversations in the Underway menu.")
                 Button("Review current work") { model.clearDraft() }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
@@ -314,11 +386,29 @@ struct WorkList: View {
             Section {
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 Text("Only checked text is shared. The draft cannot change files. A proposed edit needs separate confirmation. Subscription limits and extra usage may apply.")
+                if model.supportsContinuity && !includeFile {
+                    Text("Start a new conversation in Underway. Your Mac keeps it for seven days after the last reply. Follow-ups share the conversation with the same account and cannot change files.")
+                    Button("Continue in \(destination)") {
+                        model.isolated(row, selected: selected.sorted(), conversation: true)
+                    }.disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
+                        .accessibilityIdentifier("start-chat")
+                }
                 Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
                     .disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
-                Button("Keep working", role: .cancel) { handoff = nil }
+                Button("Keep working", role: .cancel) { if model.capacity(row, at: Date()) != nil { model.decline(row, wait: false) }; handoff = nil }
             }
         } else {
+            if model.supportsContinuity {
+                Section("New conversation") {
+                    Text("Review this task’s recent context privately over iCloud. Choose what \(destination) receives. The original stays available.")
+                    Button("Review conversation") {
+                        taskMode = false
+                        includeFile = false
+                        selected = []
+                        model.isolated(row)
+                    }.disabled(model.checkpoint != nil)
+                }
+            }
             if model.supportsTask {
                 Section("Task handoff") {
                     Text("Review context and eligible files privately over iCloud. Give \(destination) one approval to work across the project.")
@@ -626,6 +716,8 @@ private struct TaskConsent: View {
     @State private var stopped = false
     @State private var confirming = false
 
+    @State private var saveChat = true
+
     private var ready: Bool {
         stopped && model.canApply(reply) && excluded.count < files.count &&
         (reply.result.excerpts ?? []).enumerated().contains { selected.contains($0.offset) && $0.element.hasPrefix("Request\n") }
@@ -655,6 +747,10 @@ private struct TaskConsent: View {
             }
         }
         Section {
+            if model.supportsContinuity {
+                Toggle("Continue in a new Underway conversation", isOn: $saveChat)
+                if saveChat { Text("Keep selected excerpts and the result on your Mac for seven days. Follow-up messages do not grant further edits.") }
+            }
             Text("One approval covers up to 64 files, 12 steps and 10 minutes. No shell, tests or deployments. Subscription limits and extra usage may apply.")
             Toggle("I stopped the original agent and checked that no other writers or operations are running.", isOn: $stopped)
                 .accessibilityIdentifier("task-stopped")
@@ -664,7 +760,7 @@ private struct TaskConsent: View {
                 .disabled(!ready)
                 .alert("Hand off to \(destination)?", isPresented: $confirming) {
                     Button("Hand off task") {
-                        if ready { model.handOver(reply, selected: selected, excluded: excluded) }
+                        if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -673,5 +769,119 @@ private struct TaskConsent: View {
         }.onChange(of: model.canApply(reply)) { _, allowed in
             if !allowed { stopped = false }
         }
+    }
+}
+
+private struct CapacityLine: View {
+    let row: Work
+    let offer: CapacityOffer
+
+    var body: some View {
+        let claude = row.provider == .claude
+        let from = claude ? "Claude" : "Codex"
+        let to = claude ? "Codex" : "Claude"
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(from) \(offer.remaining.formatted())% left · \(to) \(offer.alternate.formatted())% left")
+            if let reset = offer.reset {
+                Text("Resets \(Date(timeIntervalSince1970: reset).formatted(date: .abbreviated, time: .shortened))")
+            }
+        }.font(.subheadline).foregroundStyle(.secondary)
+    }
+}
+
+private struct ConversationList: View {
+    let model: Model
+    var body: some View {
+        List {
+            if let list = model.conversationList {
+                if list.isEmpty { Text("No handoff conversations from the last seven days.") }
+                ForEach(list) { entry in
+                    NavigationLink {
+                        Dialogue(model: model, initial: entry)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: entry.project).font(.headline)
+                            Text("\(entry.agent) · \(Date(timeIntervalSince1970: entry.updated).formatted())")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else if let problem = model.chatMessage {
+                Text(verbatim: problem)
+                Button("Retry") { model.conversations() }
+            } else { ProgressView("Asking your Mac…") }
+        }
+        .navigationTitle("Handoff conversations").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if model.isolatedPending == nil { model.conversations() } }
+        .onChange(of: model.isolatedPending?.id) { _, id in
+            if id == nil && model.conversationList == nil && model.chatMessage == nil && model.dialogue == nil {
+                model.conversations()
+            }
+        }
+    }
+}
+
+private struct Dialogue: View {
+    let model: Model
+    let initial: ConversationInfo
+    @State private var message = ""
+    @State private var sentRevision: UUID?
+
+    private var chat: SuccessorChat? {
+        guard let value = model.dialogue, value.info.id == initial.id else { return nil }
+        return value
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List {
+                if let chat {
+                    Section {
+                        Text(verbatim: chat.info.destination)
+                        Text("This conversation stays in Underway. Replies use the approved context and messages, without file access. Extra usage may apply.")
+                    }
+                    ForEach(chat.messages.indices, id: \.self) { i in
+                        Section(i == 0 ? "Approved context" : (i.isMultiple(of: 2) ? "You" : initial.agent)) {
+                            Text(verbatim: chat.messages[i]).textSelection(.enabled)
+                        }.id(i)
+                    }
+                    if chat.pending {
+                        Text("Your Mac could not confirm the last reply. Keep the confirmed conversation without resending anything.")
+                        Button("Continue from last confirmed reply") { model.conversations(chat.info, recover: true) }
+                            .disabled(model.isolatedPending != nil)
+                    }
+                }
+                if model.isolatedPending != nil { ProgressView("Waiting for your Mac…") }
+                if let problem = model.chatMessage {
+                    Text(verbatim: problem)
+                    Button("Reload conversation") { model.conversations(initial) }
+                }
+            }
+            .onChange(of: chat?.info.revision, initial: true) { _, revision in
+                if let chat {
+                    if let sentRevision, revision != sentRevision { message = ""; self.sentRevision = nil }
+                    proxy.scrollTo(chat.messages.count - 1, anchor: .bottom)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let chat, !chat.pending, model.chatMessage == nil {
+                HStack(alignment: .bottom) {
+                    TextField("Message \(initial.agent)", text: $message, axis: .vertical)
+                        .lineLimit(1...5).textFieldStyle(.roundedBorder).accessibilityIdentifier("chat-note")
+                        .disabled(model.isolatedPending != nil)
+                    Button {
+                        sentRevision = chat.info.revision
+                        model.conversations(chat.info, sending: message)
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Send message")
+                    .disabled(model.isolatedPending != nil || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || message.utf8.count > 1800)
+                }.padding(.horizontal).padding(.vertical, 6).background(.bar)
+            }
+        }
+        .navigationTitle(initial.agent + " · " + initial.project).navigationBarTitleDisplayMode(.inline)
+        .onAppear { if chat == nil { model.conversations(initial) } }
     }
 }

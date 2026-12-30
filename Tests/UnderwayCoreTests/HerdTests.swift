@@ -737,3 +737,39 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(duplicate == nil && replay?.result.changed == nil)
     #expect(await broker.writes == 1)
 }
+
+@Test func lowCapacityIsFreshAndNeverAssumesAnUnknownReset() throws {
+    let now = Date(timeIntervalSince1970: 10_000)
+    let data = #"{"token":"window","remaining":5,"alternate":72,"validUntil":10210}"#
+    let offer = try JSONDecoder().decode(CapacityOffer.self, from: Data(data.utf8))
+    #expect(offer.reset == nil && offer.current(at: now))
+    #expect(!offer.current(at: now + 210))
+    #expect(!offer.current(at: now - 60))
+}
+
+@Test @MainActor func repliesNeedTheCurrentMacButNotTheOldRow() async throws {
+    actor Log {
+        var count = 0
+        func sent() { count += 1 }
+    }
+    let log = Log()
+    let helper = IsolatedHelper { _,_ in
+        await log.sent()
+        return IsolatedResult(problem: "synthetic result")
+    }
+    let handler = CheckpointRequests(clock: { start })
+    let data = #"{"id":"\#(UUID())","revision":"\#(UUID())","provider":"codex","session":"claude:example","project":"Units","destination":"Personal","updated":123}"#
+    let info = try JSONDecoder().decode(ConversationInfo.self, from: Data(data.utf8))
+    func send(_ server: UUID, age: TimeInterval = 0) async throws {
+        let request = IsolatedRequest(operation: "respond", server: server, info: info, note: "Next?", at: start - age)
+        var letter = try request.letter()
+        letter.left = start
+        _ = await handler.isolated(letter, directories: [:], helper: helper)
+        _ = await handler.isolated(letter, directories: [:], helper: helper)
+    }
+    try await send(UUID())
+    try await send(handler.server, age: 46)
+    #expect(await log.count == 0)
+    try await send(handler.server)
+    #expect(await log.count == 1)
+}

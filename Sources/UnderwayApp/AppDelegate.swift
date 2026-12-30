@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let data = try? JSONSerialization.data(withJSONObject: ["machines": [machine]]) {
                 try? watch.hear(data, now: Date())
                 board.see(watch)
+                if ProcessInfo.processInfo.environment["CONTINUITY_PREVIEW"] == "1" { board.showSampleOffer() }
                 board.openByHand()
             }
             return

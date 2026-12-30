@@ -163,7 +163,7 @@ private struct Expanded: View {
             let shown = board.shown.filter { !$0.grouped(at: context.date) && !$0.groupedPause(at: context.date) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown.prefix(Board.most)) { work in
-                    Row(work: work, now: context.date, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
+                    Row(work: work, now: context.date, hasOffer: work.session.flatMap { board.lowCapacity[$0] }?.current(at: context.date) == true, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
                             if let session = work.session, board.localProjects[session] != nil {
                                 Button("Handoff…") { board.prepareCheckpoint(session) }
@@ -179,26 +179,33 @@ private struct Expanded: View {
                         .transition(.opacity)
                 }
                 if let latest = paused.first {
-                    Menu {
-                        ForEach(paused) { item in
-                            Menu(item.title + " — " + item.pauseDetail(at: context.date)) {
-                                if let session = item.session, board.localProjects[session] != nil {
-                                    Button("Handoff…") { board.prepareCheckpoint(session) }
+                    HStack {
+                        Menu {
+                            ForEach(paused) { item in
+                                Menu(item.title + " — " + item.pauseDetail(at: context.date)) {
+                                    if let session = item.session, board.localProjects[session] != nil {
+                                        Button("Handoff…") { board.prepareCheckpoint(session) }
+                                    }
+                                    Button("Open conversation") { board.open(item) }.disabled(board.door(item) == nil)
+                                    Button("Dismiss") { board.hideThread(item) }
                                 }
-                                Button("Open conversation") { board.open(item) }.disabled(board.door(item) == nil)
-                                Button("Dismiss") { board.hideThread(item) }
+                            }
+                            Divider()
+                            Button(paused.count == 1 ? "Dismiss" : "Dismiss all \(paused.count)") { board.clearPaused(paused) }
+                        } label: {
+                            HStack {
+                                Image(systemName: "pause.circle").foregroundStyle(.secondary)
+                                Text("Paused · \(paused.count)").fontWeight(.semibold)
                             }
                         }
-                        Divider()
-                        Button(paused.count == 1 ? "Dismiss" : "Dismiss all \(paused.count)") { board.clearPaused(paused) }
-                    } label: {
-                        HStack {
-                            Image(systemName: "pause.circle").foregroundStyle(.secondary)
-                            Text("Paused · \(paused.count)").fontWeight(.semibold)
-                            Spacer()
+                        .menuStyle(.borderlessButton)
+                        Spacer()
+                        if paused.contains(where: { row in
+                            row.session.flatMap { board.lowCapacity[$0] }?.current(at: context.date) == true
+                        }) {
+                            Text("Handoff available").foregroundStyle(Tint.amber).font(.callout)
                         }
                     }
-                    .menuStyle(.borderlessButton)
                     .padding(.top, 9)
                     Text(Work.pauseSummary(paused, at: context.date) ?? latest.pauseDetail(at: context.date))
                         .font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -252,6 +259,7 @@ private struct Expanded: View {
 private struct Row: View {
     let work: Work
     let now: Date
+    let hasOffer: Bool
     let showsSteps: Bool
     /// Its question is the one laid out in full.
     let isAsking: Bool
@@ -292,6 +300,10 @@ private struct Row: View {
             Spacer(minLength: 0)
             if let request = work.request {
                 RequestBadge(request: request).fixedSize()
+            } else if hasOffer {
+                Text("Handoff available").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Tint.amber).fixedSize()
+                    .help("Review Handoff in Underway on your iPhone.")
             } else {
                 Text(work.timeLabel(at: now, compact: true)).font(.system(size: 12, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.white.opacity(0.62)).fixedSize()
@@ -299,7 +311,7 @@ private struct Row: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(work.timeLabel(at: now, spoken: true))")
+        .accessibilityLabel("\(work.title), \(spoken). \(work.subtitle(at: now)), \(hasOffer ? "Handoff available" : work.timeLabel(at: now, spoken: true))")
         .accessibilityAddTraits(work.state == .needsYou || app != nil ? [] : .isStaticText)
     }
 

@@ -71,7 +71,7 @@ final class PhoneLink {
 
     func start() {
         Task { [weak self, board] in
-            for await _ in Observations({ (board.work, board.inbox) }) {
+            for await _ in Observations({ (board.work, board.inbox, board.lowCapacity) }) {
                 self?.send()
                 await self?.share()
                 // A burst of news is left once, not line by line.
@@ -104,7 +104,7 @@ final class PhoneLink {
 
     // Only the write receipt survives a delivery failure. Never replay an approval.
     func deliverEdit(_ reply: IsolatedReply) async {
-        guard reply.result.edit == nil, reply.result.excerpts == nil, reply.result.answer == nil,
+        guard reply.result.edit == nil, reply.result.excerpts == nil, reply.result.answer == nil, reply.result.chat == nil,
               reply.result.problem != nil || reply.result.applied != nil || reply.result.taskSummary != nil else { return }
         deliveries[reply.name] = Delivery(result: reply, expires: Date() + 900)
         save()
@@ -190,6 +190,10 @@ final class PhoneLink {
                         defer { progress.cancel() }
                         guard let reply = await board.checkpoints.isolated(
                             letter, directories: board.localProjects) else { return }
+                        if (["keep","wait"].contains(request.action) && reply.result.progress == "Saved") ||
+                           reply.result.chat != nil || reply.result.finished == true {
+                            board.clearOffer(request)
+                        }
                         if request.action == "apply" || request.action == "takeover" {
                             await deliverEdit(reply)
                             await share()
@@ -248,6 +252,10 @@ final class PhoneLink {
         if desk.isolatedReview == true,
            let build = Bundle(path: "/Applications/Little Herd.app")?.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
            (Int(build) ?? 0) >= 119 { desk.taskHandoff = true }
+        if IsolatedHelper.supportsContinuity {
+            desk.continuity = true
+            if !board.lowCapacity.isEmpty { desk.lowCapacity = board.lowCapacity }
+        }
         desk.checkpointServer = board.checkpoints.server
         desk.checkpointReplies = board.checkpoints.replies
         desk.checkpointOffers = board.checkpoints.offers.filter { board.localProjects[$0.key] != nil }
