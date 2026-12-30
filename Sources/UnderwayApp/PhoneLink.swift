@@ -31,6 +31,7 @@ final class PhoneLink {
     private let file: URL
     private let seal: Seal
     private var phone = PhoneCard()
+    private var cleanup: [String: Date] = [:]
     /// The person's last word on having the card, so it is acted on once.
     private var chosen: Date?
     /// The last card this Mac took down. The phone may go on naming it, also after this Mac restarts.
@@ -128,6 +129,23 @@ final class PhoneLink {
                     }
                     consumed.append(letter.name)
                 }
+                for letter in letters where letter.name.hasPrefix("isolatedResult-") {
+                    cleanup[letter.name] = (letter.left ?? now) + 900
+                }
+                for letter in letters where letter.name.hasPrefix("isolated-") {
+                    Task { [weak self] in
+                        guard let self, let reply = await board.checkpoints.isolated(
+                            letter, directories: board.localProjects) else { return }
+                        do {
+                            try await mail.leave(reply.letter())
+                            cleanup[reply.name] = Date() + 900
+                        } catch { phoneLog.error("Could not deliver the isolated result.") }
+                        await share()
+                    }
+                    consumed.append(letter.name)
+                }
+                let expired = cleanup.filter { $0.value <= now }.map(\.key)
+                consumed += expired
                 for (name, block) in pendingDismissals {
                     do {
                         try store.dismiss(block)
@@ -136,6 +154,7 @@ final class PhoneLink {
                 }
                 if !pendingDismissals.isEmpty { board.reload() }
                 try await mail.remove(consumed)
+                for name in expired { cleanup[name] = nil }
                 for name in consumed { pendingDismissals[name] = nil; pendingChanges[name] = nil }
                 lookedAt = now
             } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
@@ -166,6 +185,7 @@ final class PhoneLink {
         var desk = Desk(key: seal.text, work: board.work, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
         desk.inbox = board.inbox
         desk.supportsGroups = true
+        desk.isolatedReview = FileManager.default.isExecutableFile(atPath: IsolatedHelper.executable.path) ? true : nil
         desk.checkpointServer = board.checkpoints.server
         desk.checkpointReplies = board.checkpoints.replies
         desk.checkpointOffers = board.checkpoints.offers.filter { board.localProjects[$0.key] != nil }

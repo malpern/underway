@@ -2,6 +2,8 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var includeFile = false
+    @State private var selected: Set<Int> = []
     @State private var handoff: Work?
     @State private var permissions: Work?
     @State private var pausedExpanded = false
@@ -131,16 +133,18 @@ struct WorkList: View {
                         Text(row.title).font(.headline)
                         Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
                     }
+                    if model.supportsIsolation {
+                        isolatedSection(row)
+                    }
                     Section("Local recovery") {
                         Text("Save the branch, commit and names of changed files on your Mac. Your conversation stays where it is.")
-                        Text("Switching providers is unavailable until the accounts and editing permissions can be verified.")
-                            .foregroundStyle(.secondary)
                         if let pending = model.checkpoint {
                             Text(pending.session == row.session ? "Waiting for the Mac…" : "Another checkpoint is in progress.")
                         } else if let message = model.checkpointMessage {
                             Text(message)
                         } else {
                             Button("Prepare checkpoint on Mac") { model.prepare(row) }
+                                .disabled(model.isolatedPending != nil || model.isolatedReply?.result.scope != nil)
                         }
                     }
                 }
@@ -189,7 +193,72 @@ struct WorkList: View {
             row.question == nil && model.checkpoint == nil
     }
 
+    @ViewBuilder
+    private func isolatedSection(_ row: Work) -> some View {
+        let destination = row.provider == .claude ? "Codex" : "Claude"
+        if let pending = model.isolatedPending {
+            Section {
+                Text(pending.session != row.session ? "Another request is in progress." :
+                     pending.action == "preview" ? "Checking accounts and preparing the preview…" :
+                     "Waiting for the Mac and \(destination)…")
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let answer = reply.result.answer {
+            Section("Saved draft from \(destination)") {
+                Text(verbatim: answer).textSelection(.enabled)
+                Text("No files changed. This draft is separate from your original conversation.").foregroundStyle(.secondary)
+                Button("Review current work") {
+                    selected = []
+                    includeFile = false
+                    model.clearDraft()
+                }
+            }
+        } else if let reply = model.isolatedReply, reply.session == row.session,
+                  let items = reply.result.excerpts, let source = reply.result.source,
+                  let target = reply.result.destination {
+            Section("Verified accounts") {
+                if let project = reply.result.project { Text(verbatim: project).font(.headline) }
+                Text(verbatim: source + " → " + target)
+                Text("Check that this is personal work. Choose only the excerpts you want to share. Include at least one request.")
+            }
+            Section("Share with \(destination)") {
+                if includeFile && !items.contains(where: { $0.hasPrefix("Source file ") }) {
+                    Text("No eligible changed file was found.").foregroundStyle(.secondary)
+                }
+                ForEach(items.indices, id: \.self) { index in
+                    Toggle(isOn: Binding { selected.contains(index) } set: { include in
+                        if include { selected.insert(index) } else { selected.remove(index) }
+                    }) {
+                        Text(verbatim: items[index]).fixedSize(horizontal: false, vertical: true)
+                    }.accessibilityIdentifier("excerpt-\(index)")
+                }
+            }
+            Section {
+                if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
+                Text("One isolated response. Only checked text is shared. No tools or changes to the checkout. Subscription limits and extra usage may apply.")
+                Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
+                    .disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
+                Button("Keep working", role: .cancel) { handoff = nil }
+            }
+        } else {
+            Section("Draft from \(destination)") {
+                Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
+                if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
+                Toggle("Preview a changed file", isOn: $includeFile)
+                if includeFile {
+                    Text("Also send one small, tracked source file to your phone if available in a registered project. Check it for sensitive data before sharing.")
+                }
+                Button("Review handoff") {
+                    selected = []
+                    model.isolated(row, includeFile: includeFile)
+                }.disabled(model.checkpoint != nil)
+            }
+        }
+    }
+
     private func showHandoff(_ row: Work) {
+        selected = []
+        includeFile = false
         model.presentCheckpoint(row)
         handoff = row
     }

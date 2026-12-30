@@ -579,3 +579,51 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     #expect(Letter("completed-old", letter.body).batch == nil)
     #expect(try Letter.batch(changes.map(\.undo)).batch == changes.map(\.undo))
 }
+
+@Test @MainActor func isolatedContinuationRequiresOneLiveMatchingPreview() async throws {
+    actor Stub {
+        var counts = [String: Int]()
+        func call(_ request: IsolatedRequest, _ path: String) throws -> IsolatedResult {
+            #expect(path == "/fixture")
+            counts[request.action, default: 0] += 1
+            let body = request.action == "preview" ?
+                #"{"scope":"snapshot","excerpts":["Request\nConvert","Response\nPending"]}"# :
+                #"{"answer":"Proposed change"}"#
+            return try JSONDecoder().decode(IsolatedResult.self, from: Data(body.utf8))
+        }
+    }
+    let fake = Stub(), sid = "codex:" + UUID().uuidString
+    let helper = IsolatedHelper { try await fake.call($0, $1) }
+    let paths = [sid: "/fixture"]
+    let handler = CheckpointRequests(clock: { start })
+    handler.refresh(paths, prompts: [:])
+    let offer = try #require(handler.offers[sid])
+    func receive(_ request: IsolatedRequest, at date: Date = start) async throws -> IsolatedReply? {
+        var letter = try request.letter()
+        letter.left = date
+        return await handler.isolated(letter, directories: paths, helper: helper)
+    }
+    let request = IsolatedRequest(server: handler.server, session: sid, offer: offer, at: start)
+    let first = try await receive(request)
+    let reply = try #require(first)
+    #expect(reply.matches(request))
+    func approve(_ selected: [Int]) -> IsolatedRequest {
+        IsolatedRequest(server: handler.server, session: sid, offer: offer, at: start,
+                        preview: reply, indices: selected)
+    }
+    let expired = try await receive(approve([0]), at: start - 46)
+    #expect(expired == nil)
+    for invalid in [[1, 0], [], [0, 2], [1, 1]] as [[Int]] {
+        let bad = try await receive(approve(invalid))
+        #expect(bad?.result.answer == nil)
+    }
+    let action = approve([0])
+    let accepted = try await receive(action)
+    #expect(accepted?.result.answer == "Proposed change")
+    let duplicate = try await receive(action)
+    #expect(duplicate == nil)
+    let replay = try await receive(approve([0]))
+    #expect(replay?.result.answer == nil)
+    let calls = await fake.counts
+    #expect(calls == ["preview": 1, "continue": 1])
+}

@@ -69,5 +69,13 @@ does not restart a task. A new prompt or active work brings it back.
 For a registered project, use **Handoff** from the Mac menu or the phone’s
 leading swipe or context menu. Preparing a checkpoint asks Little Herd to
 save Git metadata on the Mac. The phone receives counts only. The checkpoint
-is partial. This version does not authorize a new provider or move editing
-ownership. Older coordinators cannot confirm a checkpoint.
+is partial. Older coordinators cannot confirm a checkpoint.
+
+For eligible desktop conversations, **Review handoff** on iPhone separately
+requests a private preview over iCloud. Verify the project and both personal
+accounts. Choose a request and any other safe excerpts to share, then tap
+**Request draft** for one tool-free response. You can include a small changed file
+for a proposed replacement. Check every selection for sensitive content.
+The receiving subscription may use extra usage. The draft stays separate.
+The original conversation keeps editing control. No files are applied.
+If the task changes or consent expires, reopen Handoff for a new preview.
