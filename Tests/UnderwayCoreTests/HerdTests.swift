@@ -854,3 +854,19 @@ private func seen(_ yours: Bool?, line: String = "Running tests", updated: Date 
     try watch.hear(answer(), now: start)
     #expect(watch.watcherUpdated == nil)
 }
+
+@Test func galleryStaysOpenDuringPermissionButNeverFollowsAReplacement() throws {
+    let id = "codex:" + UUID().uuidString
+    var own = reported(.working, session: id)
+    own.started = start - 90
+    own.screenshots = [.init(id: UUID(), caption: "Before")]
+    var entry = session(id, "waiting")
+    entry["needs"] = "Needs permission in Codex"
+    var watch = HerdWatch()
+    try watch.hear(answer(mini: [entry]), now: start)
+    let pending = Work.together([own], watch.work, now: start)
+    #expect(own.currentGallery(in: pending) == own.gallery)
+    var replacement = own
+    replacement.screenshots = [.init(id: UUID(), caption: "Different task")]
+    #expect(own.currentGallery(in: [replacement]).isEmpty)
+}

@@ -181,3 +181,16 @@ Both show seven-day medians and sample counts. Run `underway timings [days]` for
 - Recovery measures a stuck task returning to work or finishing, and a usage or context pause followed by fresh activity in the same session. Resume with `update` on the same title. A new start resets the task.
 
 Only intervals ending in the window count. The local history contains metric, end time and duration. The phone gets aggregates.
+
+### See Result
+
+Add each screenshot you want to share with a task. The command accepts PNG or JPEG and an optional caption.
+
+```sh
+underway result "Pack fix" --picture ./before.png --caption "Before"
+underway result "Pack fix" --picture ./after.png --caption "After"
+```
+
+Choose **See Result** on the Mac or iPhone. The newest screenshot opens first. Use the thumbnails, arrow keys on Mac or a swipe on iPhone to compare. Double-click or double-tap to zoom. Results stay with completed work until it expires or is cleared. Starting the same title again starts an empty gallery.
+
+The first screenshot counts toward the first visible result. Sharing one leaves questions, progress and the Lock Screen alone. Underway keeps an image copy and uses your private iCloud database for the phone. Check pictures and captions for private information before sharing.

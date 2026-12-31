@@ -49,6 +49,7 @@ final class PhoneLink {
     private var pendingChanges: [String: [Dismissal]] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
+    private let gallery = GalleryDelivery()
     private var pictures: Set<String> = []
     private var isLooking = false, lookAgain = false, isSharing = false, isSending = false
     private var lookedAt = Date.distantPast, retryAfter = Date.distantPast, sharedAt = Date.distantPast
@@ -163,6 +164,7 @@ final class PhoneLink {
                 await flushEdits()
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
+                    gallery.observe(letter)
                     hear(letter, now)
                     if let change = letter.change { pendingChanges[letter.name] = [change] }
                     if let batch = letter.batch { pendingChanges[letter.name] = batch }
@@ -292,6 +294,7 @@ final class PhoneLink {
         desk.modeServer = permissions.server
         desk.modeReply = permissions.reply
         desk.prompts = board.prompts.filter { session, _ in board.work.contains { $0.session == session } }
+        if let shared { gallery.sync(shared.work, store: store, mail: mail) }
         guard !isSharing, desk != shared, shared.map({ !desk.isSmallNews(after: $0) }) ?? true || Date().timeIntervalSince(sharedAt) > 30, let body = try? JSONEncoder().encode(desk) else { return }
         isSharing = true
         defer { isSharing = false }
@@ -311,6 +314,7 @@ final class PhoneLink {
                 phoneLog.notice("Rehearsal offers delivered to iCloud: \(count, privacy: .public)")
             }
             (shared, sharedAt) = (desk, Date())
+            gallery.sync(desk.work, store: store, mail: mail)
             let over = pictures.subtracting(asked.keys)
             try await mail.remove(over.map(Letter.picture))
             pictures.subtract(over)

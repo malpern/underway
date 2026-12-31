@@ -13,6 +13,7 @@ struct WorkList: View {
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
     @State private var handoff: Work?
+    @State private var result: Work?
     @State private var permissions: Work?
     @State private var offersExpanded = false
     @State private var pausedExpanded = false
@@ -236,6 +237,17 @@ struct WorkList: View {
             }
             .presentationDetents(compact(row) ? [.height(model.isolatedPending?.action == "takeover" || celebrating != nil ? 320 : 500), .large] : [.large])
             .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $result) { item in
+            NavigationStack {
+                let current = item.currentGallery(in: model.work)
+                ResultGallery(shots: current, recover: model.recover) { shot in
+                    model.pictures[shot.key].map { Image(uiImage: $0) }
+                }
+                .navigationTitle(item.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { result = nil } }
+            }
         }
         .sheet(item: $permissions) { row in
             PermissionSheet(model: model, row: row)
@@ -595,7 +607,7 @@ struct WorkList: View {
 
     private func rows(_ items: [Work]) -> some View {
         ForEach(items) { work in
-            Group {
+            VStack(alignment: .leading, spacing: 0) {
                 if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
                 else if let chat = model.successor(work) {
                     Button {
@@ -636,6 +648,18 @@ struct WorkList: View {
                             .accessibilityLabel("Dismiss alert for \(work.title)")
                         }
                     }
+                }
+                if !work.gallery.isEmpty {
+                    Button { result = work } label: {
+                        Label("See Result", systemImage: "photo.on.rectangle")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 13).padding(.vertical, 7)
+                            .background(.white.opacity(0.1), in: Capsule())
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless).tint(.primary)
+                    .padding(.leading, 48).padding(.top, 4)
+                    .accessibilityValue("\(work.gallery.count) screenshots")
                 }
             }
             .accessibilityActions {
@@ -715,7 +739,7 @@ private struct Opens: ButtonStyle {
     }
 }
 
-private struct Row: View {
+struct Row: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let work: Work
     var body: some View {
