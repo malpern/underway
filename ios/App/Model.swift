@@ -452,6 +452,8 @@ final class Model {
     var supportsTask: Bool { desk?.taskHandoff == true }
     var supportsIsolation: Bool { desk?.isolatedReview == true }
 
+    private(set) var arrival: UUID?
+
     private func accept(_ reply: IsolatedReply) {
         let pending = isolatedPending
         let takeover = pending?.action == "takeover"
@@ -475,6 +477,12 @@ final class Model {
         if let chat = reply.result.chat { dialogue = chat }
         if reply.result.chat != nil || reply.result.finished == true, let token = pending?.window {
             suppressed[reply.session] = token
+        }
+        if let request = pending, takeover, request.conversation == true, reply.matches(request),
+           reply.result.finished == true, reply.result.problem == nil,
+           let chat = reply.result.chatRef, chat.id == request.ticket, chat.session == request.session,
+           chat.provider == (request.session.hasPrefix("claude:") ? "codex" : "claude") {
+            arrival = reply.id
         }
         if takeover || reply.result.chat != nil || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
@@ -584,7 +592,7 @@ final class Model {
                         session: request.session, updated: Date().timeIntervalSince1970)
                     switch request.action {
                     case "takeover":
-                        guard request.stopped == true, request.indices == [0], request.excluded == [],
+                        guard request.stopped == true, request.indices == [0], request.excluded == (expiredSample && ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1" ? [2] : []),
                               request.window == "test", request.editDigest != nil, sampleChats[id] == nil else { return }
                         let summary = "Fixed conversion and coverage."
                         result.taskSummary = summary
@@ -606,7 +614,20 @@ final class Model {
                     default: return
                     }
                 }
-                accept(IsolatedReply(request, result))
+                if request.action == "open", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1" {
+                    let reply = IsolatedReply(request, result)
+                    Task {
+                        try? await Task.sleep(for: .seconds(3))
+                        if isolatedPending?.id == request.id { accept(reply) }
+                    }
+                } else if request.action == "takeover", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1", let prior = desk {
+                    desk = nil
+                    work = []
+                    accept(IsolatedReply(request, result))
+                    receive(prior)
+                } else {
+                    accept(IsolatedReply(request, result))
+                }
                 return
             }
             let data: String
@@ -637,6 +658,9 @@ final class Model {
                 if request.taskMode == true && request.action == "preview" {
                     let expire = ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1" && !expiredSample
                     value.previewExpiresAt = Date().timeIntervalSince1970 + (expire ? -1 : 300)
+                    if ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1", !expire {
+                        value.taskFiles?.append("Added.swift")
+                    }
                     expiredSample = true
                 }
                 if request.action == "preview", !request.includeFile,

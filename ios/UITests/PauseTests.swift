@@ -201,11 +201,9 @@ extension PauseTests {
         }
         toggle("task-file-2")
         app.navigationBars["Included files"].buttons["BackButton"].tap()
-        toggle("task-excerpt-0")
         let proceed = app.buttons["task-continue"]
         if !proceed.isHittable { app.swipeUp() }
-        XCTAssertFalse(proceed.isEnabled)
-        toggle("task-stopped")
+        XCTAssertFalse(app.switches["task-stopped"].exists)
         XCTAssertTrue(proceed.isEnabled)
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.lifetime = .keepAlways
@@ -397,6 +395,7 @@ extension PauseTests {
             app.launchEnvironment[key] = "1"
         }
         if expired { app.launchEnvironment["EXPIRED_PREVIEW"] = "1" }
+        if reverse { app.launchEnvironment["EARLY_RECEIPT"] = "1" }
         if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
         app.launch()
         defer { app.terminate() }
@@ -421,48 +420,34 @@ extension PauseTests {
             add(shot)
             refresh.tap()
             XCTAssertTrue(refresh.waitForNonExistence(timeout: 4))
-            app.swipeDown()
-        }
-        func toggle(_ id: String) {
-            let control = app.switches[id].firstMatch
-            if !control.exists || !control.isHittable { app.swipeUp() }
-            XCTAssertTrue(control.waitForExistence(timeout: 5))
-            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         }
         let submit = app.buttons["task-continue"]
-        if reverse {
-            toggle("task-stopped")
-            XCTAssertFalse(submit.isEnabled)
-            toggle("task-stopped")
-            app.swipeDown()
-        }
-        toggle("task-excerpt-0")
-        if !submit.exists || !submit.isHittable { app.swipeUp() }
-        XCTAssertFalse(submit.isEnabled)
-        toggle("task-stopped")
+        XCTAssertFalse(app.switches["task-stopped"].exists)
+        XCTAssertFalse(app.switches["task-excerpt-0"].exists)
+        XCTAssertTrue(app.staticTexts["Shares context · Saves chat on Mac for 7 days"].exists)
+        if !submit.isHittable { app.swipeUp() }
         XCTAssertTrue(submit.isEnabled)
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        if !app.staticTexts["Units.swift"].waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
-        let receipt = XCTAttachment(screenshot: app.screenshot())
-        receipt.lifetime = .keepAlways
-        add(receipt)
-        app.buttons["Open conversation"].tap()
+        XCTAssertTrue(app.staticTexts["Continued in " + destination].waitForExistence(timeout: 4))
+        if reverse {
+            app.buttons["Open conversation"].tap()
+        } else {
+            let receipt = XCTAttachment(screenshot: app.screenshot())
+            receipt.lifetime = .keepAlways
+            add(receipt)
+            XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
+            XCTAssertFalse(offer.exists)
+            app.buttons["Options"].tap()
+            app.buttons["Handoff conversations"].tap()
+            let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+        }
         let title = destination + " · Units"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Fixed conversion and coverage."].waitForExistence(timeout: 5))
-        app.navigationBars[title].buttons.firstMatch.tap()
-        app.buttons["Done"].tap()
-        XCTAssertFalse(offer.exists)
-        app.buttons["Options"].tap()
-        app.buttons["Handoff conversations"].tap()
-        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         let field = app.descendants(matching: .any)["chat-note"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()

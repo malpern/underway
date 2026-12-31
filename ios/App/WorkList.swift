@@ -9,6 +9,10 @@ struct WorkList: View {
     @State private var moreOptions = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
+    @State private var celebrating: UUID?
+    @State private var openedReceipt: UUID?
+    @State private var showReceiptChat = false
+    @State private var previousScope: ReviewedScope?
     @State private var handoff: Work?
     @State private var result: Work?
     @State private var permissions: Work?
@@ -189,31 +193,30 @@ struct WorkList: View {
         }
         .sheet(item: $handoff) { row in
             NavigationStack {
-                List {
-                    Section {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(row.title).font(.headline)
-                            Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
-                               model.isolatedReply?.result.chat == nil {
-                                CapacityLine(row: row, offer: offer)
-                                if offer.remaining <= 2 {
-                                    Text("Save progress and stop safely before handing off edits.").font(.footnote)
-                                }
-                            }
-                        }
-                    }
-                    if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
-                        Section { Text(verbatim: message).foregroundStyle(.secondary) }
-                    }
-                    if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
-                        isolatedSection(row)
-                    } else {
-                        recoverySection(row)
+                Group {
+                    if compact(row) { transfer(row) }
+                    else { detail(row) }
+                }
+                .navigationTitle(compact(row) ? row.title : "Handoff")
+                .navigationDestination(isPresented: $showReceiptChat) {
+                    if let receipt = model.isolatedReply, receipt.id == openedReceipt,
+                       receipt.session == row.session, let info = receipt.result.chatRef {
+                        Dialogue(model: model, initial: info)
                     }
                 }
-                .navigationTitle("Handoff")
+                .onChange(of: model.arrival) { _, id in
+                    if let id, model.isolatedReply?.id == id, model.isolatedReply?.session == row.session {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { celebrating = id }
+                    }
+                }
+                .sensoryFeedback(.success, trigger: celebrating) { _, next in next != nil }
+                .task(id: celebrating) {
+                    guard let id = celebrating, id == model.isolatedReply?.id else { return }
+                    try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? 5000 : 2200))
+                    guard !Task.isCancelled, openedReceipt != id, handoff?.id == row.id, model.isolatedReply?.id == id,
+                          model.isolatedReply?.session == row.session else { return }
+                    handoff = nil
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if reviewMode == .task, model.isolatedPending == nil,
@@ -238,6 +241,8 @@ struct WorkList: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { handoff = nil } }
                 }
             }
+            .presentationDetents(compact(row) && !showReceiptChat ? [.height(model.isolatedPending?.action == "takeover" || celebrating != nil ? 320 : 500), .large] : [.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $result) { item in
             NavigationStack {
@@ -284,6 +289,89 @@ struct WorkList: View {
         .sensoryFeedback(.success, trigger: model.landed)
         .sensoryFeedback(.error, trigger: model.failed)
         .task(id: phase == .active) { if phase == .active { await model.follow() } }
+    }
+
+    private func compact(_ row: Work) -> Bool {
+        if let reply = model.isolatedReply, reply.session == row.session, celebrating == reply.id { return true }
+        guard reviewMode == .task, model.supportsTask else { return false }
+        if let pending = model.isolatedPending {
+            return pending.session == row.session && pending.taskMode == true
+        }
+        guard let reply = model.isolatedReply, reply.session == row.session else { return false }
+        return reply.result.taskFiles != nil
+    }
+
+    private func transfer(_ row: Work) -> some View {
+        let destination = row.provider == .claude ? "Codex" : "Claude"
+        let pending = model.isolatedPending
+        let reply = model.isolatedReply
+        let arrived = reply != nil && model.arrival == reply?.id && model.isolatedReply?.session == row.session
+        return ScrollView {
+            VStack(spacing: 16) {
+                TransferRoute(row: row, offer: model.capacity(row, at: Date()), busy: pending != nil, arrived: arrived)
+                if arrived {
+                    Text("Continued in \(destination)").font(.title2.bold())
+                        .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + destination) }
+                    Text(reply?.result.changed?.isEmpty == true ? "No changes · Tests haven’t run" : "Tests haven’t run")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if reply?.result.chatRef != nil {
+                        Button("Open conversation") {
+                            openedReceipt = reply?.id
+                            showReceiptChat = true
+                        }
+                    }
+                } else if let pending {
+                    HandoffStatus(model: model, message: pending.action == "preview" ? "Preparing on Mac…" :
+                        (model.taskProgress ?? "Waiting for Mac…"))
+                    if pending.action == "takeover" {
+                        Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
+                    }
+                } else if let reply, let files = reply.result.taskFiles {
+                    TaskConsent(model: model, reply: reply, destination: destination, files: files, previous: previousScope) { scope in
+                        previousScope = scope
+                        model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
+                    }.id(reply.id)
+                }
+            }.padding(.horizontal, 22).padding(.vertical, 12).frame(maxWidth: .infinity)
+        }.scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func detail(_ row: Work) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.title).font(.headline)
+                    if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
+                       model.isolatedReply?.result.chat == nil {
+                        if reviewMode == .task && model.supportsTask {
+                            let from = row.provider == .claude ? "Claude" : "Codex"
+                            let to = row.provider == .claude ? "Codex" : "Claude"
+                            Text("\(from) \(offer.remaining.formatted())% → \(to) \(offer.alternate.formatted())%")
+                                .foregroundStyle(.secondary).font(.subheadline)
+                        } else {
+                            Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            CapacityLine(row: row, offer: offer)
+                        }
+                        if offer.remaining <= 2 {
+                            Text("Save progress and stop safely before handing off edits.").font(.footnote)
+                        }
+                    } else {
+                        Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
+                Section { Text(verbatim: message).foregroundStyle(.secondary) }
+            }
+            if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
+                isolatedSection(row)
+            } else {
+                recoverySection(row)
+            }
+        }
+        .listSectionSpacing(12)
     }
 
     private func canPrepare(_ row: Work) -> Bool {
@@ -342,7 +430,8 @@ struct WorkList: View {
             }
         } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
                   let files = reply.result.taskFiles {
-            TaskConsent(model: model, reply: reply, destination: destination, files: files) {
+            TaskConsent(model: model, reply: reply, destination: destination, files: files, previous: previousScope) { scope in
+                previousScope = scope
                 model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
             }.id(reply.id)
         } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
@@ -516,6 +605,10 @@ struct WorkList: View {
         selected = []
         includeFile = false
         model.presentCheckpoint(row)
+        celebrating = nil
+        showReceiptChat = false
+        openedReceipt = nil
+        previousScope = nil
         handoff = row
         if let pending = model.isolatedPending, pending.session == row.session, pending.action == "preview" {
             // Chat and draft previews share the wire format. Only the exact
@@ -821,95 +914,194 @@ private struct ConfirmEdit: View {
     }
 }
 
+private struct ReviewedScope {
+    let files: Set<String>
+    let excerpts: Set<String>
+    let saveChat: Bool
+}
+
 private struct TaskConsent: View {
     let model: Model
     let reply: IsolatedReply
     let destination: String
     let files: [String]
-    let refresh: () -> Void
+    let previous: ReviewedScope?
+    let refresh: (ReviewedScope) -> Void
     @State private var expired = false
-    @State private var selected = Set<Int>()
-    @State private var excluded = Set<Int>()
-    @State private var stopped = false
+    @State private var selection: Set<Int>?
+    @State private var exclusions: Set<Int>?
+    @State private var saveChoice: Bool?
+    private var saveChat: Bool { saveChoice ?? previous?.saveChat ?? true }
+    private var excluded: Set<Int> {
+        if let exclusions { return exclusions }
+        guard let previous else { return [] }
+        return Set(files.indices.filter { !previous.files.contains(files[$0]) })
+    }
 
-    @State private var saveChat = true
-
+    private var items: [String] { reply.result.excerpts ?? [] }
+    private var selected: Set<Int> {
+        if let selection { return selection }
+        if let previous { return Set(items.indices.filter { previous.excerpts.contains(items[$0]) }) }
+        guard let index = items.lastIndex(where: { $0.hasPrefix("Request\n") }) else { return [] }
+        return [index]
+    }
     private var ready: Bool {
-        !expired && stopped && model.canApply(reply) && excluded.count < files.count &&
-        (reply.result.excerpts ?? []).enumerated().contains { selected.contains($0.offset) && $0.element.hasPrefix("Request\n") }
+        !expired && model.canApply(reply) && excluded.count < files.count &&
+        selected.contains { items[$0].hasPrefix("Request\n") }
     }
 
     var body: some View {
         let result = reply.result
-        let items = result.excerpts ?? []
-        Section("Review task") {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
-                Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
-                    .font(.subheadline)
-                Text("Personal work only. Exclude sensitive text and files. \(destination) can edit included files and add source files in their folders without asking again.")
-                    .font(.footnote).foregroundStyle(.secondary)
+        let count = files.count - excluded.count
+        let title = [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")
+        let identity = [result.source, result.destination].compactMap { $0 }.joined(separator: " → ")
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                Text(verbatim: title).font(.headline)
+                Text(verbatim: identity).font(.caption).foregroundStyle(.secondary)
             }
-            NavigationLink("Review files (\(files.count - excluded.count) included)") {
-                List(files.indices, id: \.self) { index in
-                    Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
-                        if on { excluded.remove(index) } else { excluded.insert(index) }
-                    }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
-                }.navigationTitle("Included files")
-            }.accessibilityIdentifier("task-files")
-        }
-        Section("Share at least one request") {
-            ForEach(items.indices, id: \.self) { index in
-                Toggle(isOn: Binding { selected.contains(index) } set: { on in
-                    if on { selected.insert(index) } else { selected.remove(index) }
-                }) { Text(verbatim: items[index]).fixedSize(horizontal: false, vertical: true) }
-                    .accessibilityIdentifier("task-excerpt-\(index)")
-            }
-        }
-        Section {
-            if model.supportsContinuity {
-                Toggle(isOn: $saveChat) {
-                    Text("Save a follow-up chat")
-                    Text("Seven days on your Mac. Chat can’t edit files.")
+            HStack(spacing: 10) {
+                NavigationLink {
+                    List(files.indices, id: \.self) { index in
+                        Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
+                            var next = excluded
+                            if on { next.remove(index) } else { next.insert(index) }
+                            exclusions = next
+                        }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
+                    }.navigationTitle("Included files")
+                } label: {
+                    Label("\(count) files", systemImage: "folder").frame(minHeight: 32)
+                }.accessibilityIdentifier("task-files")
+                NavigationLink {
+                    List {
+                        Section("Share at least one request") {
+                            ForEach(items.indices, id: \.self) { index in
+                                Toggle(isOn: Binding { selected.contains(index) } set: { on in
+                                    var next = selected
+                                    if on { next.insert(index) } else { next.remove(index) }
+                                    selection = next
+                                }) { Text(verbatim: items[index]) }.accessibilityIdentifier("task-excerpt-\(index)")
+                            }
+                        }
+                        if model.supportsContinuity {
+                            Toggle("Save a follow-up chat", isOn: Binding { saveChat } set: { saveChoice = $0 })
+                            Text("Seven days on your Mac. Chat can’t edit files.")
+                        }
+                        Text("Up to 64 files in 12 steps or 10 minutes. No shell, tests or deployments.")
+                    }.navigationTitle("Shared context")
+                } label: {
+                    Label(selected.isEmpty ? "Choose request" : "Context · \(selected.count)", systemImage: "text.bubble")
+                        .frame(minHeight: 32)
                 }
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.primary).font(.subheadline)
+            ForEach(selected.sorted(), id: \.self) { index in
+                Text(verbatim: items[index].hasPrefix("Request\n") ? String(items[index].dropFirst(8)) : items[index])
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Up to 64 files, 12 steps, 10 minutes. No shell, tests or deployments. Extra usage may apply.")
-                .font(.footnote).foregroundStyle(.secondary)
             if let seconds = result.previewExpiresAt {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
-                    let elapsed = tick.date >= deadline
-                    Group {
-                        if elapsed {
-                            Text("Review expired. A fresh review includes all eligible files again. Recheck exclusions before sharing.")
-                        } else {
-                            Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
-                        }
-                    }.foregroundStyle(.secondary)
-                    .onChange(of: elapsed, initial: true) { _, value in
-                        if value { expired = true; stopped = false }
+                    if tick.date >= deadline {
+                        Button("Review again") {
+                            refresh(ReviewedScope(files: Set(files.indices.filter { !excluded.contains($0) }.map { files[$0] }),
+                                                  excerpts: Set(selected.map { items[$0] }), saveChat: saveChat))
+                        }.accessibilityIdentifier("task-refresh")
+                            .onAppear { expired = true }
+                    } else if deadline.timeIntervalSince(tick.date) < 60 {
+                        Text("Review expires in \(deadline, style: .timer)").font(.caption).monospacedDigit()
                     }
                 }
-                if expired {
-                    Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
-                }
             }
-            Toggle("The original agent is stopped and will stay stopped. No other edits or operations are running.", isOn: $stopped)
-                .accessibilityIdentifier("task-stopped").disabled(expired)
-            if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
+            if !model.canApply(reply) { Text("Reopen when the Mac is online and the task is idle.").font(.footnote) }
+            VStack(spacing: 3) {
+                Text("Personal · Edit files and add source · May use paid credit")
+                if saveChat && model.supportsContinuity {
+                    Text("Shares context · Saves chat on Mac for 7 days")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+            Text("I confirm the original agent and other operations will remain stopped.").font(.footnote.weight(.medium))
             Button {
                 if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
             } label: {
-                Text("Hand off to \(destination)").frame(maxWidth: .infinity)
+                Text("Hand off to \(destination)").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(.borderedProminent).controlSize(.large)
             .accessibilityIdentifier("task-continue")
-            .accessibilityHint("Shares the selected text and allows edits immediately. Keep the original agent stopped.")
+            .accessibilityHint("Confirms all writers and operations are stopped. Shares context and allows editing and new source files.")
             .disabled(!ready)
-        }.onChange(of: model.canApply(reply)) { _, allowed in
-            if !allowed { stopped = false }
+        }.multilineTextAlignment(.center)
+    }
+}
+
+private struct ProviderMark: View {
+    let claude: Bool
+    let capacity: Double?
+    var size: CGFloat = 66
+
+    var body: some View {
+        let ink = claude ? Color(red: 1, green: 0.57, blue: 0.39) : Color(red: 0.37, green: 0.75, blue: 1)
+        ZStack {
+            Circle().fill(ink.opacity(0.14)).padding(5)
+            if let capacity {
+                Circle().stroke(ink.opacity(0.2), lineWidth: 3)
+                Circle().trim(from: 0, to: capacity / 100)
+                    .stroke(ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            if claude {
+                ForEach(0..<12, id: \.self) { i in
+                    Capsule().fill(ink).frame(width: 3.8, height: i.isMultiple(of: 3) ? 19 : 15)
+                        .offset(y: -8).rotationEffect(.degrees(Double(i) * 30 + 10))
+                }
+            } else {
+                Image(systemName: "terminal.fill").font(.system(size: 28)).foregroundStyle(ink)
+            }
+        }.frame(width: 66, height: 66).accessibilityHidden(true)
+            .scaleEffect(size / 66).frame(width: size, height: size)
+    }
+}
+
+/// Capacity rings show measured allowance. No animation implies an estimated percent complete.
+private struct TransferRoute: View {
+    let row: Work
+    let offer: CapacityOffer?
+    let busy: Bool
+    let arrived: Bool
+    @Environment(\.accessibilityReduceMotion) private var quiet
+
+    var body: some View {
+        let source = row.provider == .claude
+        HStack(alignment: .top, spacing: 6) {
+            endpoint(claude: source, capacity: offer?.remaining)
+                .opacity(arrived ? 0.5 : 1)
+            ZStack {
+                Capsule().fill(.secondary.opacity(0.24)).frame(height: 2)
+                Group {
+                    if arrived {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.right").foregroundStyle(.primary)
+                    }
+                }
+                .font(.headline).frame(width: 34, height: 34).background(.regularMaterial, in: Circle())
+            }.frame(width: 76, height: 66).accessibilityHidden(true)
+            endpoint(claude: !source, capacity: offer?.alternate)
+                .scaleEffect(arrived && !quiet ? 1.08 : 1)
         }
+        .animation(quiet ? nil : .snappy(duration: 0.32), value: arrived)
+    }
+
+    private func endpoint(claude: Bool, capacity: Double?) -> some View {
+        let name = claude ? "Claude" : "Codex"
+        return VStack(spacing: 7) {
+            ProviderMark(claude: claude, capacity: capacity)
+            Text(name).font(.subheadline.weight(.semibold))
+            if let capacity {
+                Text("\(capacity.formatted())% left").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }.frame(minWidth: 82).accessibilityElement(children: .combine)
     }
 }
 

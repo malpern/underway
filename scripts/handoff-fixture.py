@@ -58,7 +58,7 @@ summary = f"Updated both files to use {factor}."
 turns = iter([dict(read=[file,test]),dict(edits=[
     dict(file=file,old=f"return {arg} * {old}",new=f"return {arg} * {factor}"),
     dict(file=test,old=files[test].strip(),new=files[test].strip()+f"\nassert {unit}(3) == {3*factor}")]),
-    dict(done=summary)])
+    dict(done=summary), dict(verified=summary)])
 
 def answer(provider,prompt):
     assert provider==target
