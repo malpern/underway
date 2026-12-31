@@ -300,6 +300,11 @@ private struct Row: View {
                 if let app { Button(action: open) { line }.buttonStyle(Opens()).help("Open in \(app)").accessibilityHint("Opens \(app)") } else { line }
                 if showsSteps, work.isRunning, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
             }
+            if let simulator = work.simulator {
+                Label { Text(verbatim: simulator) } icon: { Image(systemName: "display") }
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .padding(.leading, 42).padding(.top, 4)
+            }
             if !work.gallery.isEmpty {
                 Button { ResultWindow.show(work, board: board) } label: {
                     Label("See Result", systemImage: "photo.on.rectangle")

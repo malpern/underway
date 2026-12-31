@@ -426,3 +426,33 @@ func hiddenReportsLoseExpiredScreenshots(retired: Bool) throws {
     #expect(try d.store.find(row.title).gallery.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: file.path))
 }
+
+@MainActor @Test func simulatorBelongsToOneActiveTaskAndDoesNotAnnounce() throws {
+    let d = Desk()
+    let session = "codex:" + UUID().uuidString
+    let row = try d.store.start("Layout", session: session)
+    try d.store.start("Other", session: session)
+    let ledger = d.folder.appending(path: ".assignments")
+    let board = Board(store: d.store, simulatorFile: ledger, tell: { _ in Issue.record("Unexpected alert") })
+    board.reload()
+    let card = Card(board.work, now: d.now)
+    let entry: [String: Any] = ["owner": SimulatorAssignment.owner(session), "host": "air",
+        "underway": row.id, "runtime": "iOS-27.3@24C64", "device": "iPhone 18 Pro",
+        "udid": UUID().uuidString, "attached": d.now.timeIntervalSince1970]
+    try JSONSerialization.data(withJSONObject: ["token": entry]).write(to: ledger)
+    board.reload()
+    #expect(board.work.first { $0.id == row.id }?.simulator == "Air · iPhone 18 Pro · iOS 27.3")
+    #expect(board.work.first { $0.id == "other" }?.simulator == nil)
+    #expect(Card(board.work, now: d.now) == card)
+    #expect(try d.store.find("Layout").simulator == nil)
+    let sent = try JSONEncoder().encode(board.work)
+    #expect(!String(decoding: sent, as: UTF8.self).contains(SimulatorAssignment.owner(session)))
+    try Data("{}".utf8).write(to: ledger)
+    board.reload()
+    #expect(board.work.allSatisfy { $0.simulator == nil })
+    try JSONSerialization.data(withJSONObject: ["token": entry]).write(to: ledger)
+    d.pass(5)
+    try d.store.start("Layout", session: session)
+    board.reload()
+    #expect(board.work.allSatisfy { $0.simulator == nil })
+}

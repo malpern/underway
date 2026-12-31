@@ -650,6 +650,11 @@ struct WorkList: View {
                         }
                     }
                 }
+                if let simulator = work.simulator {
+                    Label { Text(verbatim: simulator) } icon: { Image(systemName: "display") }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.leading, 48).padding(.top, 4)
+                }
                 if !work.gallery.isEmpty {
                     Button { result = work } label: {
                         Label("See Result", systemImage: "photo.on.rectangle")

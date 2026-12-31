@@ -18,6 +18,7 @@ final class PauseTests: XCTestCase {
         }
         let button = app.buttons["See Result"]
         XCTAssertTrue(button.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Air · iPhone 18 Pro · iOS 27.3"].exists)
         capture("Task")
         button.tap()
         XCTAssertTrue(app.staticTexts["1 of 2"].waitForExistence(timeout: 5))

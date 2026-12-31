@@ -194,3 +194,10 @@ underway result "Pack fix" --picture ./after.png --caption "After"
 Choose **See Result** on the Mac or iPhone. The newest screenshot opens first. Use the thumbnails, arrow keys on Mac or a swipe on iPhone to compare. Double-click or double-tap to zoom. Results stay with completed work until it expires or is cleared. Starting the same title again starts an empty gallery.
 
 The first screenshot counts toward the first visible result. Sharing one leaves questions, progress and the Lock Screen alone. Underway keeps an image copy and uses your private iCloud database for the phone. Check pictures and captions for private information before sharing.
+
+### Task simulators
+
+When Little Herd assigns a simulator, the active task shows the Mac, device
+and runtime. The label follows reassignment and disappears on release. The
+Mac reads the local assignment record and shares only the display label
+with the phone. No test, notification or Lock Screen change is triggered.
