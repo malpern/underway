@@ -61,12 +61,7 @@ struct WorkList: View {
                                         ForEach(offered) { item in
                                             if let offer = model.capacity(item, at: tick.date) {
                                                 Button { showHandoff(item) } label: {
-                                                    VStack(alignment: .leading, spacing: 4) {
-                                                        Label("Handoff available", systemImage: "arrow.left.arrow.right")
-                                                            .font(.subheadline.weight(.semibold)).foregroundStyle(Tint.amber)
-                                                        Text(verbatim: item.title).font(.headline).foregroundStyle(.primary)
-                                                        CapacityLine(row: item, offer: offer)
-                                                    }
+                                                    OfferRow(item: item, offer: offer)
                                                 }.buttonStyle(.plain).accessibilityIdentifier("capacity-offer")
                                             }
                                         }
@@ -204,7 +199,7 @@ struct WorkList: View {
                 .navigationTitle(compact(row) ? row.title : "Handoff")
                 .onChange(of: model.arrival) { _, id in
                     if let id, model.isolatedReply?.id == id, model.successor(row) != nil {
-                        celebrating = id
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { celebrating = id }
                     }
                 }
                 .sensoryFeedback(.success, trigger: celebrating) { _, next in next != nil }
@@ -213,7 +208,6 @@ struct WorkList: View {
                     try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? 3500 : 1400))
                     guard !Task.isCancelled, handoff?.id == row.id, model.isolatedReply?.id == id,
                           model.successor(row) != nil else { return }
-                    celebrating = nil
                     handoff = nil
                 }
                 .navigationBarTitleDisplayMode(.inline)
@@ -285,7 +279,7 @@ struct WorkList: View {
             return pending.session == row.session && pending.taskMode == true
         }
         guard let reply = model.isolatedReply, reply.session == row.session else { return false }
-        return reply.result.taskFiles != nil || (model.arrival == reply.id && model.successor(row) != nil)
+        return reply.result.taskFiles != nil || (celebrating == reply.id && model.successor(row) != nil)
     }
 
     private func transfer(_ row: Work) -> some View {
@@ -608,7 +602,7 @@ struct WorkList: View {
                         destinationChat = chat
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(.secondary)
+                            ProviderMark(claude: chat.provider == "claude", capacity: nil, size: 42)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(work.title).font(.headline)
                                 Text("\(chat.agent) · Follow-up chat").foregroundStyle(.secondary)
@@ -999,8 +993,8 @@ private struct TaskConsent: View {
                 }
             }
             if !model.canApply(reply) { Text("Reopen when the Mac is online and the task is idle.").font(.footnote) }
-            Text("Personal only · Edit and add source · Paid usage may apply").font(.caption).foregroundStyle(.secondary)
-            Text("I confirm all writers and operations are stopped and will stay stopped.").font(.footnote.weight(.medium))
+            Text("Personal · Edit files and add source · May use paid credit").font(.caption).foregroundStyle(.secondary)
+            Text("I confirm the original agent and other operations will remain stopped.").font(.footnote.weight(.medium))
             Button {
                 if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
             } label: {
@@ -1014,7 +1008,59 @@ private struct TaskConsent: View {
     }
 }
 
+private struct ProviderMark: View {
+    let claude: Bool
+    let capacity: Double?
+    var size: CGFloat = 66
+
+    var body: some View {
+        let ink = claude ? Color(red: 1, green: 0.57, blue: 0.39) : Color(red: 0.37, green: 0.75, blue: 1)
+        ZStack {
+            Circle().fill(ink.opacity(0.14)).padding(5)
+            if let capacity {
+                Circle().stroke(ink.opacity(0.2), lineWidth: 3)
+                Circle().trim(from: 0, to: capacity / 100)
+                    .stroke(ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            if claude {
+                ForEach(0..<12, id: \.self) { i in
+                    Capsule().fill(ink).frame(width: 3.8, height: i.isMultiple(of: 3) ? 19 : 15)
+                        .offset(y: -8).rotationEffect(.degrees(Double(i) * 30 + 10))
+                }
+            } else {
+                Image(systemName: "terminal.fill").font(.system(size: 28)).foregroundStyle(ink)
+            }
+        }.frame(width: 66, height: 66).accessibilityHidden(true)
+            .scaleEffect(size / 66).frame(width: size, height: size)
+    }
+}
+
 /// Capacity rings show measured allowance. No animation implies an estimated percent complete.
+private struct OfferRow: View {
+    let item: Work
+    let offer: CapacityOffer
+
+    var body: some View {
+        let claude = item.provider == .claude
+        HStack(spacing: 12) {
+            ProviderMark(claude: claude, capacity: offer.remaining, size: 42)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: item.title).font(.headline)
+                Text("Handoff available").font(.subheadline.weight(.semibold)).foregroundStyle(Tint.amber)
+                Text("\(offer.remaining.formatted())% → \(claude ? "Codex" : "Claude") \(offer.alternate.formatted())%")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if let reset = offer.reset {
+                    Text("Resets in \(Date(timeIntervalSince1970: reset), style: .relative)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+        }.contentShape(.rect)
+    }
+}
+
 private struct TransferRoute: View {
     let row: Work
     let offer: CapacityOffer?
@@ -1047,26 +1093,9 @@ private struct TransferRoute: View {
     }
 
     private func endpoint(claude: Bool, capacity: Double?) -> some View {
-        let ink = claude ? Color(red: 1, green: 0.57, blue: 0.39) : Color(red: 0.37, green: 0.75, blue: 1)
         let name = claude ? "Claude" : "Codex"
         return VStack(spacing: 7) {
-            ZStack {
-                Circle().fill(ink.opacity(0.14)).padding(5)
-                if let capacity {
-                    Circle().stroke(ink.opacity(0.2), lineWidth: 3)
-                    Circle().trim(from: 0, to: capacity / 100)
-                        .stroke(ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                if claude {
-                    ForEach(0..<12, id: \.self) { i in
-                        Capsule().fill(ink).frame(width: 3.8, height: i.isMultiple(of: 3) ? 19 : 15)
-                            .offset(y: -8).rotationEffect(.degrees(Double(i) * 30 + 10))
-                    }
-                } else {
-                    Image(systemName: "terminal.fill").font(.system(size: 28)).foregroundStyle(ink)
-                }
-            }.frame(width: 66, height: 66).accessibilityHidden(true)
+            ProviderMark(claude: claude, capacity: capacity)
             Text(name).font(.subheadline.weight(.semibold))
             if let capacity {
                 Text("\(capacity.formatted())% left").font(.caption).monospacedDigit().foregroundStyle(.secondary)
