@@ -254,11 +254,11 @@ extension PauseTests {
         let excerpt = app.switches["excerpt-0"].firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
         let proceed = app.buttons["start-chat"]
-        XCTAssertEqual(proceed.label, reverse ? "Start chat with Claude" : "Start chat with Codex")
-        XCTAssertFalse(app.buttons["task-continue"].exists)
-        XCTAssertFalse(app.buttons["Request draft from Codex"].exists)
         excerpt.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         if !proceed.exists || !proceed.isHittable { app.swipeUp() }
+        XCTAssertEqual(proceed.label, reverse ? "Start chat with Claude" : "Start chat with Codex")
+        XCTAssertFalse(app.buttons["task-continue"].exists)
+        XCTAssertFalse(app.buttons[reverse ? "Request draft from Claude" : "Request draft from Codex"].exists)
         proceed.tap()
         if !app.buttons["Open conversation"].waitForExistence(timeout: 3) { app.swipeDown() }
         app.buttons["Open conversation"].tap()
