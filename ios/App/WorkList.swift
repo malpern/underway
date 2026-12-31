@@ -3,7 +3,9 @@ import SwiftUI
 struct WorkList: View {
     let model: Model
     @State private var showConversations = false
-    @State private var taskMode = false
+    private enum ReviewMode { case task, chat, draft }
+    @State private var reviewMode = ReviewMode.task
+    @State private var moreOptions = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
     @State private var handoff: Work?
@@ -187,40 +189,52 @@ struct WorkList: View {
             NavigationStack {
                 List {
                     Section {
-                        Text(row.title).font(.headline)
-                        Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.title).font(.headline)
+                            Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
+                               model.isolatedReply?.result.chat == nil {
+                                CapacityLine(row: row, offer: offer)
+                                if offer.remaining <= 2 {
+                                    Text("Save progress and stop safely before handing off edits.").font(.footnote)
+                                }
+                            }
+                        }
                     }
                     if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
                         Section { Text(verbatim: message).foregroundStyle(.secondary) }
                     }
-                    if let offer = model.capacity(row, at: Date()), model.isolatedPending == nil,
-                       model.isolatedReply?.result.scope == nil, model.isolatedReply?.result.chat == nil {
-                        Section("Handoff available") {
-                            CapacityLine(row: row, offer: offer)
-                            if offer.remaining <= 2 {
-                                Text("Save progress and reach a safe stopping point before handing off edits.")
-                            }
-                            Button("Keep working") { model.decline(row, wait: false) }
-                            Button("Wait for reset") { model.decline(row, wait: true) }
-                        }
-                    }
                     if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
                         isolatedSection(row)
-                    }
-                    Section("Local recovery") {
-                        Text("Save the branch, commit and names of changed files on your Mac. Your conversation stays where it is.")
-                        if let pending = model.checkpoint {
-                            Text(pending.session == row.session ? "Waiting for the Mac…" : "Another checkpoint is in progress.")
-                        } else if let message = model.checkpointMessage {
-                            Text(message)
-                        } else {
-                            Button("Prepare checkpoint on Mac") { model.prepare(row) }
-                                .disabled(model.isolatedPending != nil || model.isolatedReply?.result.scope != nil)
-                        }
+                    } else {
+                        recoverySection(row)
                     }
                 }
                 .navigationTitle("Handoff")
-                .toolbar { Button("Done") { handoff = nil } }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if reviewMode == .task, model.isolatedPending == nil,
+                       let reply = model.isolatedReply, reply.session == row.session,
+                       reply.result.taskFiles != nil || reply.result.projects != nil {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Menu("More options", systemImage: "ellipsis.circle") {
+                                if model.supportsContinuity {
+                                    Button("Conversation only", systemImage: "bubble.left") { reviewChat(row) }
+                                }
+                                if model.capacity(row, at: Date()) != nil {
+                                    Button("Keep working") { model.decline(row, wait: false) }
+                                    Button("Wait for reset") { model.decline(row, wait: true) }
+                                }
+                                Button("Draft or local recovery") {
+                                    model.clearDraft()
+                                    moreOptions = true
+                                }
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { handoff = nil } }
+                }
             }
         }
         .sheet(item: $permissions) { row in
@@ -264,6 +278,20 @@ struct WorkList: View {
             row.question == nil && model.checkpoint == nil
     }
 
+    private func recoverySection(_ row: Work) -> some View {
+        Section("Local recovery") {
+            Text("Save the branch, commit and names of changed files on your Mac. Your conversation stays where it is.")
+            if let pending = model.checkpoint {
+                Text(pending.session == row.session ? "Waiting for the Mac…" : "Another checkpoint is in progress.")
+            } else if let message = model.checkpointMessage {
+                Text(message)
+            } else {
+                Button("Prepare checkpoint on Mac") { model.prepare(row) }
+                    .disabled(model.isolatedPending != nil || model.isolatedReply?.result.scope != nil)
+            }
+        }
+    }
+
     @ViewBuilder
     private func isolatedSection(_ row: Work) -> some View {
         let destination = row.provider == .claude ? "Codex" : "Claude"
@@ -272,7 +300,7 @@ struct WorkList: View {
                 HandoffStatus(model: model, message: pending.session != row.session ? "Another request is in progress." :
                      ["keep","wait"].contains(pending.action) ? "Saving your choice…" :
                      pending.action == "takeover" ? (model.taskProgress ?? "Waiting for the Mac to accept the task…") :
-                     pending.action == "preview" ? "Waiting for the Mac to return the preview…" :
+                     pending.action == "preview" ? "Getting a private preview over iCloud…" :
                      pending.action == "apply" ? "Checking the original task and applying the approved edit…" :
                      "Waiting for the Mac and \(destination)…")
                 if pending.session == row.session && pending.action == "takeover" {
@@ -290,21 +318,21 @@ struct WorkList: View {
                 Text(verbatim: summary).textSelection(.enabled)
                 ForEach(changes, id: \.self) { name in Text(verbatim: name) }
                 Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
-                Button("Review current work") { model.clearDraft() }
+                Button("Review current work") { reviewTask(row) }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let chat = reply.result.chat {
-            Section("New conversation") {
+            Section("Conversation only · No edits") {
                 NavigationLink("Open conversation") { Dialogue(model: model, initial: chat.info) }
-                Text("You can return from Handoff conversations in the Underway menu.")
-                Button("Review current work") { model.clearDraft() }
+                Text("Find this chat in Handoff conversations. No files were changed.")
+                Button("Review current work") { reviewTask(row) }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let files = reply.result.taskFiles {
             TaskConsent(model: model, reply: reply, destination: destination, files: files) {
                 model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
             }.id(reply.id)
-        } else if taskMode, let reply = model.isolatedReply, reply.session == row.session,
+        } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
                   let projects = reply.result.projects, !projects.isEmpty {
             Section("Choose the personal project for this task") {
                 ForEach(projects.keys.sorted(), id: \.self) { key in
@@ -345,7 +373,7 @@ struct WorkList: View {
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let items = reply.result.excerpts, let source = reply.result.source,
                   let target = reply.result.destination {
-            Section("Verified accounts") {
+            Section(reviewMode == .chat ? "Conversation only · No edits" : "Draft only") {
                 if let project = reply.result.project { Text(verbatim: project).font(.headline) }
                 Text(verbatim: source + " → " + target)
                 Text("Check that this is personal work. Choose only the excerpts you want to share. Include at least one request.")
@@ -390,61 +418,94 @@ struct WorkList: View {
             }
             Section {
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
-                Text("Only checked text is shared. The draft cannot change files. A proposed edit needs separate confirmation. Subscription limits and extra usage may apply.")
-                if model.supportsContinuity && !includeFile {
-                    Text("Start a new conversation in Underway. Your Mac keeps it for seven days after the last reply. Follow-ups share the conversation with the same account and cannot change files.")
-                    Button("Continue in \(destination)") {
+                let needsRequest = !items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") }
+                Text("Only selected text is shared. Subscription limits and extra usage may apply.")
+                if reviewMode == .chat {
+                    Text("No file edits. Your Mac keeps this chat for seven days after the last reply. Follow-ups share the chat with the same account.")
+                    Button("Start chat with \(destination)") {
                         model.isolated(row, selected: selected.sorted(), conversation: true)
-                    }.disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
+                    }.disabled(needsRequest || !model.supportsContinuity)
                         .accessibilityIdentifier("start-chat")
+                } else if reviewMode == .draft {
+                    Text("Any proposed edit needs separate approval.")
+                    Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
+                        .disabled(needsRequest)
                 }
-                Button("Request draft from \(destination)") { model.isolated(row, selected: selected.sorted(), includeFile: includeFile) }
-                    .disabled(!items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") })
                 Button("Keep working", role: .cancel) { if model.capacity(row, at: Date()) != nil { model.decline(row, wait: false) }; handoff = nil }
             }
         } else {
-            if model.supportsContinuity {
-                Section("New conversation") {
-                    Text("Review this task’s recent context privately over iCloud. Choose what \(destination) receives. The original stays available.")
-                    Button("Review conversation") {
-                        taskMode = false
-                        includeFile = false
-                        selected = []
-                        model.isolated(row)
-                    }.disabled(model.checkpoint != nil)
+            handoffChoices(row, destination: destination)
+        }
+    }
+
+    @ViewBuilder
+    private func handoffChoices(_ row: Work, destination: String) -> some View {
+        let hasChoices = model.supportsTask || model.supportsContinuity
+        if hasChoices {
+            Section {
+                if model.supportsTask {
+                    Button("Review entire task") { reviewTask(row) }
                 }
-            }
-            if model.supportsTask {
-                Section("Task handoff") {
-                    Text("Review context and eligible files privately over iCloud. Give \(destination) one approval to work across the project.")
-                    Button("Review entire task") {
-                        taskMode = true
-                        model.isolated(row, includeFile: true, taskMode: true)
-                    }.disabled(model.checkpoint != nil)
+                if model.supportsContinuity {
+                    Button("Conversation only") { reviewChat(row) }
                 }
+            } footer: {
+                Text("Review privately over iCloud. Chat cannot edit files.")
+            }.disabled(model.checkpoint != nil)
+        }
+        if model.capacity(row, at: Date()) != nil {
+            Section {
+                Button("Keep working") { model.decline(row, wait: false) }
+                Button("Wait for reset") { model.decline(row, wait: true) }
             }
+        }
+        if hasChoices {
+            Section {
+                Button { moreOptions.toggle() } label: {
+                    Label("More options", systemImage: moreOptions ? "chevron.up" : "chevron.down")
+                }.accessibilityValue(moreOptions ? "Expanded" : "Collapsed")
+            }
+        }
+        if !hasChoices || moreOptions {
             Section("Draft from \(destination)") {
-                Text("Send a private preview of this task’s recent excerpts and available Git details from your Mac over iCloud. Nothing goes to \(destination) until you choose what to share.")
                 Toggle("Preview a changed file", isOn: $includeFile)
                     .accessibilityIdentifier("preview-file")
-                if includeFile {
-                    Text("Preview a small, changed source file or choose from registered projects on the Mac. Select that file in the preview to request an edit. Check it for sensitive data first.")
-                }
-                Button("Review handoff") {
-                    taskMode = false
+                Text("Review privately over iCloud. Check for sensitive text before sharing. Edits need separate approval.")
+                Button("Review draft") {
+                    reviewMode = .draft
                     selected = []
                     model.isolated(row, includeFile: includeFile)
                 }.disabled(model.checkpoint != nil)
             }
+            recoverySection(row)
+        }
+    }
+
+    private func reviewChat(_ row: Work) {
+        reviewMode = .chat
+        selected = []
+        includeFile = false
+        model.isolated(row)
+    }
+
+    private func reviewTask(_ row: Work) {
+        model.clearDraft()
+        reviewMode = .task
+        if model.supportsTask && model.supportsIsolation && model.checkpoint == nil && model.isolatedPending == nil {
+            model.isolated(row, includeFile: true, taskMode: true)
         }
     }
 
     private func showHandoff(_ row: Work) {
-        taskMode = false
+        reviewMode = .task
+        moreOptions = false
         selected = []
         includeFile = false
         model.presentCheckpoint(row)
         handoff = row
+        if model.isolatedReply == nil, model.isolatedMessage == nil {
+            reviewTask(row)
+        }
     }
 
     private func rows(_ items: [Work]) -> some View {
@@ -739,7 +800,6 @@ private struct TaskConsent: View {
     @State private var selected = Set<Int>()
     @State private var excluded = Set<Int>()
     @State private var stopped = false
-    @State private var confirming = false
 
     @State private var saveChat = true
 
@@ -751,10 +811,10 @@ private struct TaskConsent: View {
     var body: some View {
         let result = reply.result
         let items = result.excerpts ?? []
-        Section("Task handoff") {
+        Section("Review task") {
             Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
             Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
-            Text("Only for personal work. \(destination) can read and edit included files and create source files in their folders. Exclude sensitive files and check excerpts before sharing.")
+            Text("Personal work only. \(destination) can edit included files and add source files in their folders without further approval. Exclude sensitive material.")
             NavigationLink("Review files (\(files.count - excluded.count) included)") {
                 List(files.indices, id: \.self) { index in
                     Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
@@ -773,10 +833,10 @@ private struct TaskConsent: View {
         }
         Section {
             if model.supportsContinuity {
-                Toggle("Continue in a new Underway conversation", isOn: $saveChat)
-                if saveChat { Text("Keep selected excerpts and the result on your Mac for seven days. Follow-up messages do not grant further edits.") }
+                Toggle("Save a follow-up chat", isOn: $saveChat)
+                if saveChat { Text("Saved on your Mac for seven days. Follow-ups can’t edit files.") }
             }
-            Text("One approval covers up to 64 files, 12 steps and 10 minutes. No shell, tests or deployments. Subscription limits and extra usage may apply.")
+            Text("Up to 64 files, 12 steps, 10 minutes. No shell, tests or deployments. Extra usage may apply.")
             if let seconds = result.previewExpiresAt {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -789,27 +849,26 @@ private struct TaskConsent: View {
                         }
                     }.foregroundStyle(.secondary)
                     .onChange(of: elapsed, initial: true) { _, value in
-                        if value { expired = true; stopped = false; confirming = false }
+                        if value { expired = true; stopped = false }
                     }
                 }
                 if expired {
                     Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
                 }
             }
-            Toggle("I stopped the original agent and checked that no other writers or operations are running.", isOn: $stopped)
+            Toggle("I stopped the original agent and checked that no other edits or operations are running.", isOn: $stopped)
                 .accessibilityIdentifier("task-stopped").disabled(expired)
             if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
-            Button("Continue in \(destination)") { confirming = true }
-                .accessibilityIdentifier("task-continue")
-                .disabled(!ready)
-                .alert("Hand off to \(destination)?", isPresented: $confirming) {
-                    Button("Hand off task") {
-                        if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Share the selected text and allow edits to included files and new source files without further approval. Keep the original agent stopped.")
-                }
+            Button {
+                if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
+            } label: {
+                Text("Hand off to \(destination)").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("task-continue")
+            .accessibilityHint("Shares the selected text and allows edits immediately. Keep the original agent stopped.")
+            .disabled(!ready)
         }.onChange(of: model.canApply(reply)) { _, allowed in
             if !allowed { stopped = false }
         }

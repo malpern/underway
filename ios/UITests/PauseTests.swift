@@ -136,7 +136,6 @@ extension PauseTests {
         XCTAssertTrue(group.waitForExistence(timeout: 15))
         group.tap()
         app.buttons["Handoff"].firstMatch.tap()
-        app.buttons["Review entire task"].tap()
         let files = app.descendants(matching: .any)["task-files"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 5))
         files.tap()
@@ -154,13 +153,10 @@ extension PauseTests {
         XCTAssertFalse(proceed.isEnabled)
         toggle("task-stopped")
         XCTAssertTrue(proceed.isEnabled)
-        proceed.tap()
-        app.alerts.buttons["Cancel"].tap()
-        proceed.tap()
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.lifetime = .keepAlways
         add(capture)
-        app.alerts.buttons["Hand off task"].tap()
+        proceed.tap()
         XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
         #else
@@ -230,7 +226,7 @@ extension PauseTests {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
-        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW"] {
+        for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW", "TASK_PREVIEW"] {
             app.launchEnvironment[key] = "1"
         }
         if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
@@ -245,6 +241,9 @@ extension PauseTests {
         XCTAssertTrue(offer.waitForExistence(timeout: 15))
         capture()
         offer.tap()
+        if app.descendants(matching: .any)["task-files"].firstMatch.exists {
+            app.buttons["More options"].tap()
+        }
         app.buttons["Conversation only"].tap()
         let excerpt = app.switches["excerpt-0"].firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
@@ -346,17 +345,12 @@ extension PauseTests {
         XCTAssertTrue(offer.waitForExistence(timeout: 15))
         XCTAssertTrue(offer.label.contains("5%"))
         offer.tap()
-        let review = app.buttons["Review entire task"]
-        XCTAssertTrue(review.waitForExistence(timeout: 4))
-        let chat = app.buttons["Conversation only"]
-        XCTAssertTrue(chat.exists)
-        XCTAssertTrue(review.isHittable)
-        XCTAssertLessThan(review.frame.minY, chat.frame.minY)
-        XCTAssertFalse(app.buttons["Review draft"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["task-files"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Review entire task"].exists)
+        XCTAssertFalse(app.buttons["start-chat"].exists)
         let start = XCTAttachment(screenshot: app.screenshot())
         start.lifetime = .keepAlways
         add(start)
-        review.tap()
         if expired {
             let refresh = app.buttons["task-refresh"]
             for _ in 0..<3 where !refresh.isHittable { app.swipeUp() }
@@ -383,10 +377,7 @@ extension PauseTests {
         XCTAssertTrue(submit.isEnabled)
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
         submit.tap()
-        app.alerts.buttons["Cancel"].tap()
-        XCTAssertTrue(submit.isEnabled)
-        submit.tap()
-        app.alerts.buttons["Hand off task"].tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         if !app.staticTexts["Units.swift"].waitForExistence(timeout: 3) { app.swipeDown() }
         XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
