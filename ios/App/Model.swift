@@ -614,7 +614,13 @@ final class Model {
                     default: return
                     }
                 }
-                if request.action == "takeover", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1", let prior = desk {
+                if request.action == "open", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1" {
+                    let reply = IsolatedReply(request, result)
+                    Task {
+                        try? await Task.sleep(for: .seconds(3))
+                        if isolatedPending?.id == request.id { accept(reply) }
+                    }
+                } else if request.action == "takeover", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1", let prior = desk {
                     desk = nil
                     work = []
                     accept(IsolatedReply(request, result))

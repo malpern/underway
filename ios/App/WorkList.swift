@@ -11,6 +11,7 @@ struct WorkList: View {
     @State private var selected: Set<Int> = []
     @State private var celebrating: UUID?
     @State private var openedReceipt: UUID?
+    @State private var showReceiptChat = false
     @State private var previousScope: ReviewedScope?
     @State private var handoff: Work?
     @State private var result: Work?
@@ -197,6 +198,12 @@ struct WorkList: View {
                     else { detail(row) }
                 }
                 .navigationTitle(compact(row) ? row.title : "Handoff")
+                .navigationDestination(isPresented: $showReceiptChat) {
+                    if let receipt = model.isolatedReply, receipt.id == openedReceipt,
+                       receipt.session == row.session, let info = receipt.result.chatRef {
+                        Dialogue(model: model, initial: info)
+                    }
+                }
                 .onChange(of: model.arrival) { _, id in
                     if let id, model.isolatedReply?.id == id, model.isolatedReply?.session == row.session {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { celebrating = id }
@@ -234,7 +241,7 @@ struct WorkList: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { handoff = nil } }
                 }
             }
-            .presentationDetents(compact(row) ? [.height(model.isolatedPending?.action == "takeover" || celebrating != nil ? 320 : 500), .large] : [.large])
+            .presentationDetents(compact(row) && !showReceiptChat ? [.height(model.isolatedPending?.action == "takeover" || celebrating != nil ? 320 : 500), .large] : [.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $result) { item in
@@ -285,12 +292,13 @@ struct WorkList: View {
     }
 
     private func compact(_ row: Work) -> Bool {
+        if let reply = model.isolatedReply, reply.session == row.session, celebrating == reply.id { return true }
         guard reviewMode == .task, model.supportsTask else { return false }
         if let pending = model.isolatedPending {
             return pending.session == row.session && pending.taskMode == true
         }
         guard let reply = model.isolatedReply, reply.session == row.session else { return false }
-        return reply.result.taskFiles != nil || (celebrating == reply.id && model.isolatedReply?.session == row.session)
+        return reply.result.taskFiles != nil
     }
 
     private func transfer(_ row: Work) -> some View {
@@ -306,9 +314,10 @@ struct WorkList: View {
                         .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + destination) }
                     Text(reply?.result.changed?.isEmpty == true ? "No changes · Tests haven’t run" : "Tests haven’t run")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if let chat = reply?.result.chatRef {
-                        NavigationLink("Open conversation") {
-                            Dialogue(model: model, initial: chat).onAppear { openedReceipt = celebrating }
+                    if reply?.result.chatRef != nil {
+                        Button("Open conversation") {
+                            openedReceipt = reply?.id
+                            showReceiptChat = true
                         }
                     }
                 } else if let pending {
@@ -597,6 +606,8 @@ struct WorkList: View {
         includeFile = false
         model.presentCheckpoint(row)
         celebrating = nil
+        showReceiptChat = false
+        openedReceipt = nil
         previousScope = nil
         handoff = row
         if let pending = model.isolatedPending, pending.session == row.session, pending.action == "preview" {

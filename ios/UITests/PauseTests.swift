@@ -432,16 +432,20 @@ extension PauseTests {
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Continued in " + destination].waitForExistence(timeout: 4))
-        let receipt = XCTAttachment(screenshot: app.screenshot())
-        receipt.lifetime = .keepAlways
-        add(receipt)
-        XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
-        XCTAssertFalse(offer.exists)
-        app.buttons["Options"].tap()
-        app.buttons["Handoff conversations"].tap()
-        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
+        if reverse {
+            app.buttons["Open conversation"].tap()
+        } else {
+            let receipt = XCTAttachment(screenshot: app.screenshot())
+            receipt.lifetime = .keepAlways
+            add(receipt)
+            XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
+            XCTAssertFalse(offer.exists)
+            app.buttons["Options"].tap()
+            app.buttons["Handoff conversations"].tap()
+            let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+        }
         let title = destination + " · Units"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Fixed conversion and coverage."].waitForExistence(timeout: 5))
