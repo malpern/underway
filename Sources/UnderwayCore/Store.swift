@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import CryptoKit
 
 /// A folder with one JSON file per piece of work. The command and the app share it,
@@ -119,7 +120,11 @@ public struct Store: Sendable {
         if let picture, !FileManager.default.isReadableFile(atPath: picture.path) { throw Problem("No picture at \(picture.path)") }
         return try change(name) { work in
             work.interrupted = true
-            if picture != nil, work.firstVisible == nil { work.firstVisible = now() }
+            if work.firstVisible == nil, let picture,
+               let source = CGImageSourceCreateWithURL(picture as CFURL, nil),
+               CGImageSourceGetCount(source) > 0 {
+                work.firstVisible = now()
+            }
             work.estimatedFinish = nil
             work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil, asked: now())
             work.state = .needsYou
@@ -132,11 +137,14 @@ public struct Store: Sendable {
         try locked {
             var work = try find(name)
             guard work.state == .needsYou, work.question?.id == question else { return false }
+            let blocked = work.blockedSince
+            work.blockedSince = nil
             work.question?.answer = option
             work.state = .working
             work.line = "You chose: \(option)"
             work.updated = now()
             _ = try write(work)
+            if let blocked { record(.recovery, from: blocked, to: work.updated) }
             if let asked = work.question?.asked { record(.answer, from: asked, to: work.updated) }
             return true
         }
@@ -250,9 +258,9 @@ public struct Store: Sendable {
             work.updated = now()
             guard work != before else { return work }
             if work.state == .stuck { work.blockedSince = before.blockedSince ?? work.updated }
-            else { work.blockedSince = nil }
+            else if work.state != .needsYou { work.blockedSince = nil }
             let saved = try write(work)
-            if let blocked = before.blockedSince, work.state != .stuck {
+            if let blocked = before.blockedSince, saved.blockedSince == nil {
                 record(.recovery, from: blocked, to: work.updated)
             }
             if before.firstVisible == nil, let visible = work.firstVisible {

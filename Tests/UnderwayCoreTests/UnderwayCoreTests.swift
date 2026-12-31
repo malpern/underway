@@ -351,3 +351,22 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     let rows = try d.store.taskTimings().rows
     #expect(rows.last?.value == "13 sec · 1 sample")
 }
+
+@Test func askingForHelpDoesNotEndAnInterruptionOrPublishLocalTimes() throws {
+    let d = Desk()
+    try d.store.start("Sample")
+    try d.store.visible("Sample")
+    try d.store.finish("Sample", line: "Offline", stuck: true)
+    let work = try d.store.find("Sample")
+    let desk = UnderwayCore.Desk(key: "", work: [work], isHidden: false)
+    let wire = String(decoding: try JSONEncoder().encode(desk), as: UTF8.self)
+    #expect(!wire.contains("blockedSince"))
+    #expect(!wire.contains("firstVisible"))
+    d.pass(14)
+    let q = try d.store.ask("Sample", "Retry?", options: [.init("Yes", "Retry")])
+    #expect(try d.store.taskTimings().rows.last?.count == 0)
+    d.pass(12)
+    let id = try #require(q.question?.id)
+    _ = try d.store.answer("Sample", question: id, with: "Yes")
+    #expect(try d.store.taskTimings().rows.last?.median == 26)
+}

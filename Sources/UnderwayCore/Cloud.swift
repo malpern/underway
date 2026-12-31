@@ -28,7 +28,15 @@ public struct Desk: Codable, Equatable, Sendable {
     public var isHidden: Bool
     /// Little Herd has stopped answering, so only what agents report is here.
     public var isPartial: Bool?
-    public init(key: String, work: [Work], isHidden: Bool, isPartial: Bool? = nil) { (self.key, self.work, self.isHidden, self.isPartial) = (key, work, isHidden, isPartial) }
+    public init(key: String, work: [Work], isHidden: Bool, isPartial: Bool? = nil) {
+        (self.key, self.isHidden, self.isPartial) = (key, isHidden, isPartial)
+        self.work = work.map { row in
+            var shared = row
+            shared.firstVisible = nil
+            shared.blockedSince = nil
+            return shared
+        }
+    }
 
     /// Only what agents are doing moved on. That happens every few seconds, and can wait a little.
     public func isSmallNews(after old: Desk) -> Bool {
