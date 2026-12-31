@@ -313,7 +313,7 @@ struct WorkList: View {
                     }
                 } else if let pending {
                     HandoffStatus(model: model, message: pending.action == "preview" ? "Preparing on Mac…" :
-                        (model.taskProgress ?? "Waiting for Mac…"), showSpinner: false)
+                        (model.taskProgress ?? "Waiting for Mac…"))
                     if pending.action == "takeover" {
                         Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
                     }
@@ -701,12 +701,10 @@ private struct Nothing: View {
 private struct HandoffStatus: View {
     let model: Model
     let message: String
-    var showSpinner = true
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if showSpinner && model.isolatedPending != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
             Text(verbatim: message)
             if let work = model.pendingEstimate {
                 Spacer(minLength: 0)
