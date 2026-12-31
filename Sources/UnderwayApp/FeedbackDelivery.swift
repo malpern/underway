@@ -8,8 +8,11 @@ enum FeedbackDelivery {
         var host: String
     }
 
-    @MainActor static func send(_ packet: Feedback, store: Store) async -> FeedbackState {
-        guard packet.valid, let work = try? store.find(packet.task), work.id == packet.task,
+    @MainActor static func send(_ packet: Feedback, store: Store,
+                                dispatch: @Sendable (Envelope) async -> FeedbackState = { envelope in
+                                    await Task.detached { run(envelope) }.value
+                                }) async -> FeedbackState {
+        guard packet.valid, let work = store.all().first(where: { $0.id == packet.task }),
               work.session == packet.session, work.isVisible(at: Date()),
               let shot = work.gallery.first(where: { $0.id == packet.shot }),
               let host = shot.origin, ["mini", "air", "linux"].contains(host),
@@ -20,7 +23,7 @@ enum FeedbackDelivery {
               let image = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.9])
         else { return .failed }
         let envelope = Envelope(packet: packet, image: image, host: host)
-        return await Task.detached { run(envelope) }.value
+        return await dispatch(envelope)
     }
 
     private static func run(_ envelope: Envelope) -> FeedbackState {

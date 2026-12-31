@@ -46,6 +46,7 @@ final class PhoneLink {
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
     private let permissions = ThreadPermissions(control: CodexControl())
+    private var pendingFeedback: [String: Letter] = [:]
     private var pendingChanges: [String: [Dismissal]] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
@@ -164,6 +165,7 @@ final class PhoneLink {
                 await flushEdits()
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
+                    if letter.name.hasPrefix("feedback-") { pendingFeedback[letter.name] = letter }
                     gallery.observe(letter)
                     hear(letter, now)
                     if let change = letter.change { pendingChanges[letter.name] = [change] }
@@ -176,7 +178,7 @@ final class PhoneLink {
                     try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
                 }
-                for letter in letters where letter.name.hasPrefix("feedback-") {
+                for letter in pendingFeedback.values {
                     if let packet = letter.read(Feedback.self), packet.name == letter.name, packet.valid,
                        (-60...86400).contains(now.timeIntervalSince(packet.issued)),
                        !board.feedback.accept(packet) { continue }
@@ -254,7 +256,7 @@ final class PhoneLink {
                 if !pendingDismissals.isEmpty { board.reload() }
                 try await mail.remove(consumed)
                 for name in expired { cleanup[name] = nil }
-                for name in consumed { pendingDismissals[name] = nil; pendingChanges[name] = nil }
+                for name in consumed { pendingFeedback[name] = nil; pendingDismissals[name] = nil; pendingChanges[name] = nil }
                 lookedAt = now
             } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
         } while lookAgain
