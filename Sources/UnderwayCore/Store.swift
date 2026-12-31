@@ -95,6 +95,17 @@ public struct Store: Sendable {
         }
     }
 
+    public func visible(_ name: String) throws {
+        try locked {
+            var work = try find(name)
+            guard work.firstVisible == nil else { return }
+            let time = now()
+            work.firstVisible = time
+            _ = try write(work)
+            record(.visible, from: work.started, to: time)
+        }
+    }
+
     @discardableResult
     public func ask(_ name: String, _ text: String, why: String? = nil, options: [Work.Option],
                     recommended: String? = nil, picture: URL? = nil) throws -> Work {
@@ -108,6 +119,7 @@ public struct Store: Sendable {
         if let picture, !FileManager.default.isReadableFile(atPath: picture.path) { throw Problem("No picture at \(picture.path)") }
         return try change(name) { work in
             work.interrupted = true
+            if picture != nil, work.firstVisible == nil { work.firstVisible = now() }
             work.estimatedFinish = nil
             work.question = .init(id: UUID().uuidString, text: text, why: why, options: options, recommended: recommended, picture: picture, answer: nil, asked: now())
             work.state = .needsYou
@@ -125,6 +137,7 @@ public struct Store: Sendable {
             work.line = "You chose: \(option)"
             work.updated = now()
             _ = try write(work)
+            if let asked = work.question?.asked { record(.answer, from: asked, to: work.updated) }
             return true
         }
     }
@@ -236,7 +249,15 @@ public struct Store: Sendable {
             if work.session == nil { work.session = reportingSession }
             work.updated = now()
             guard work != before else { return work }
+            if work.state == .stuck { work.blockedSince = before.blockedSince ?? work.updated }
+            else { work.blockedSince = nil }
             let saved = try write(work)
+            if let blocked = before.blockedSince, work.state != .stuck {
+                record(.recovery, from: blocked, to: work.updated)
+            }
+            if before.firstVisible == nil, let visible = work.firstVisible {
+                record(.visible, from: work.started, to: visible)
+            }
             if before.isRunning && saved.isSuccess && saved.interrupted != true {
                 recordDuration(saved)
             }
@@ -262,9 +283,19 @@ extension Store {
         return try JSONDecoder().decode([Work].self, from: Data(contentsOf: path)).filter(\.isPaused)
     }
 
-    public func rememberPauses(_ rows: [Work]) throws {
+    public func rememberPauses(_ rows: [Work], observed: [Work] = []) throws {
         try locked {
+            let prior = try pauses()
             try JSONEncoder().encode(rows.filter(\.isPaused)).write(to: folder.appending(path: ".paused"), options: .atomic)
+            // A missing session or a dismissal is not proof of recovery.
+            for paused in prior where !rows.contains(where: { $0.id == paused.id }) {
+                if let active = observed.first(where: {
+                    $0.id == paused.id && $0.updated > paused.updated && $0.state == .working &&
+                    $0.isYourTurn != true && $0.isCompacting != true
+                }) {
+                    record(.recovery, from: paused.updated, to: active.updated)
+                }
+            }
         }
     }
 }

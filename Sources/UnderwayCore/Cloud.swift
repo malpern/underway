@@ -17,6 +17,7 @@ public struct Desk: Codable, Equatable, Sendable {
     public var isolatedReview: Bool?
     public var taskHandoff: Bool?
     public var continuity: Bool?
+    public var taskTimings: TaskTimings?
     public var handoffDurations: [String: TimeInterval]?
     public var lowCapacity: [String: CapacityOffer]?
     public var checkpointReplies: [CheckpointReply]?
@@ -499,4 +500,21 @@ extension IsolatedRequest {
               let tail = progress.range(of: #" · [0-9]+s$"#, options: .regularExpression) else { return progress }
         return String(progress[..<tail.lowerBound])
     }
+}
+
+/// Only aggregates travel with Desk. No titles, answers, or artifact locations.
+public struct TaskTimings: Codable, Equatable, Sendable {
+    public struct Row: Codable, Equatable, Sendable {
+        public let label: String
+        public let count: Int
+        public let median: Double?
+
+        public var value: String {
+            guard let median else { return "No samples" }
+            let duration = median < 1 ? "<1 sec" : Work.span(median)
+            return "\(duration) · \(count) sample\(count == 1 ? "" : "s")"
+        }
+    }
+    public let rows: [Row]
+    public static let explanation = "From start to first shared result, from question to answer, and from interruption to resumed work. Only completed intervals count."
 }

@@ -2,6 +2,26 @@ import XCTest
 
 final class PauseTests: XCTestCase {
     @MainActor
+    func testTimingStatus() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["UNDERWAY_PAUSE_PREVIEW"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Options"].waitForExistence(timeout: 12))
+        app.buttons["Options"].tap()
+        app.buttons["Status"].tap()
+        XCTAssertTrue(app.staticTexts["First visible result"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2 min · 3 samples"].exists)
+        XCTAssertTrue(app.staticTexts["No samples"].exists)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.lifetime = .keepAlways
+        add(image)
+        #endif
+    }
+
+    @MainActor
     func testLocalRecoveryWithNoMac() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

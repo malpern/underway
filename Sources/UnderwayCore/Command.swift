@@ -24,6 +24,8 @@ public struct Command: Sendable {
       underway stuck  "Pack fix" "TestFlight refused the build"
       underway done   "Pack fix" "Ready to try"
       underway remove "Pack fix"
+      underway visible "Pack fix"         first screenshot, preview or build shared
+      underway timings [days]             medians, default 7 days, up to 30
       underway list
 
     Work is known by its title. Starting the same title again restarts it.
@@ -68,6 +70,7 @@ public struct Command: Sendable {
             "start": (1...2, ["--steps", "--agent", "--eta-seconds"]), "update": (1...2, ["--step", "--eta-seconds"]),
             "ask": (2...2, ["--why", "--option", "--recommend", "--picture", "--timeout"]), "wait": (1...1, ["--timeout"]),
             "stuck": (2...2, []), "done": (2...2, []), "remove": (1...1, []), "list": (0...0, []),
+            "visible": (1...1, []), "timings": (0...1, []),
         ]
         guard let rule = allowed[verb] else { throw Store.Problem("Unknown command \"\(verb)\". Try: underway help") }
 
@@ -99,6 +102,13 @@ public struct Command: Sendable {
             remaining = seconds
         }
         switch verb {
+        case "visible": try store.visible(words[0])
+        case "timings":
+            guard let days = Double(words.first ?? "7"), days > 0, days <= 30 else {
+                throw Store.Problem("Choose a positive interval up to 30 days.")
+            }
+            let rows = try store.taskTimings(days: days).rows.map { "  " + $0.label + "  " + $0.value }
+            return Result(output: (["Underway medians (last \(days.formatted()) days)"] + rows).joined(separator: "\n"), status: 0)
         case "start":
             let work = try store.start(words[0], steps: list("--steps"), agent: flags["--agent"], line: words.count > 1 ? words[1] : "", session: session, remaining: remaining)
             return Result(output: work.id, status: 0)

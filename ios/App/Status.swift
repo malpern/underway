@@ -29,6 +29,14 @@ struct Status: View {
                     fact("Card", health.showing.words)
                     if health.showing == .card { fact("Card can be read", health.opened.map { $0 ? "Yes" : "No" } ?? "Not known yet") }
                 }
+                if let timings = model.taskTimings {
+                    Section {
+                        ForEach(timings.rows, id: \.label) { row in
+                            fact(row.label, row.value).monospacedDigit()
+                        }
+                    } header: { Text("Task timings · 7-day median") }
+                      footer: { Text(TaskTimings.explanation) }
+                }
                 Section {
                     LabeledContent("Last checked") {
                         if let time = model.lookedAt { Text(time, format: .dateTime.hour().minute().second()).monospacedDigit() } else { Text("Not yet") }

@@ -167,3 +167,14 @@ after restart. The simulator taps through consent, cancellation, the edit
 receipt and a follow-up in each direction with in-memory replies.
 Both suites substitute provider responses. Neither sends messages to real
 agents, approves a live handoff or exercises physical-device iCloud delivery.
+
+### Task timings
+
+Right-click the Mac island and choose **Task Timings**, or open **Options → Status** on iPhone.
+Both show seven-day medians and sample counts. Run `underway timings [days]` for up to 30 days.
+
+- Run `underway visible "Pack fix"` once the first screenshot, preview, or runnable build is shared. An ask with a picture counts automatically. Ordinary updates and completion alone do not count.
+- Waiting runs from an Underway question to its answer reaching the Mac. Work may continue during that time.
+- Recovery measures a stuck task returning to work or finishing, and a usage or context pause followed by fresh activity in the same session. Resume with `update` on the same title. A new start resets the task.
+
+Only intervals ending in the window count. The local history contains metric, end time and duration. The phone gets aggregates.
