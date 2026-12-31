@@ -5,6 +5,7 @@ struct WorkList: View {
     @State private var showConversations = false
     private enum ReviewMode { case task, chat, draft }
     @State private var reviewMode = ReviewMode.task
+    @State private var chatPreviewID: UUID?
     @State private var moreOptions = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
@@ -327,7 +328,7 @@ struct WorkList: View {
                 Text("Find this chat in Handoff conversations. No files were changed.")
                 Button("Review current work") { reviewTask(row) }
             }
-        } else if let reply = model.isolatedReply, reply.session == row.session,
+        } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
                   let files = reply.result.taskFiles {
             TaskConsent(model: model, reply: reply, destination: destination, files: files) {
                 model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
@@ -370,13 +371,13 @@ struct WorkList: View {
                     model.clearDraft()
                 }
             }
-        } else if let reply = model.isolatedReply, reply.session == row.session,
+        } else if reviewMode != .task, let reply = model.isolatedReply, reply.session == row.session,
                   let items = reply.result.excerpts, let source = reply.result.source,
                   let target = reply.result.destination {
             Section(reviewMode == .chat ? "Conversation only · No edits" : "Draft only") {
                 if let project = reply.result.project { Text(verbatim: project).font(.headline) }
                 Text(verbatim: source + " → " + target)
-                Text("Check that this is personal work. Choose only the excerpts you want to share. Include at least one request.")
+                Text("Personal work only. Select at least one request.").font(.footnote)
             }
             if let projects = reply.result.projects, !projects.isEmpty {
                 Section("Choose the project for this task") {
@@ -419,9 +420,9 @@ struct WorkList: View {
             Section {
                 if let message = model.isolatedMessage { Text(verbatim: message).foregroundStyle(.secondary) }
                 let needsRequest = !items.indices.contains { selected.contains($0) && items[$0].hasPrefix("Request\n") }
-                Text("Only selected text is shared. Subscription limits and extra usage may apply.")
+                Text("Only selected text is shared. Extra usage may apply.").font(.footnote)
                 if reviewMode == .chat {
-                    Text("No file edits. Your Mac keeps this chat for seven days after the last reply. Follow-ups share the chat with the same account.")
+                    Text("No edits. Your Mac keeps the chat for seven days after the last reply. Follow-ups share it with the same account.").font(.footnote)
                     Button("Start chat with \(destination)") {
                         model.isolated(row, selected: selected.sorted(), conversation: true)
                     }.disabled(needsRequest || !model.supportsContinuity)
@@ -486,6 +487,7 @@ struct WorkList: View {
         selected = []
         includeFile = false
         model.isolated(row)
+        chatPreviewID = model.isolatedPending?.id
     }
 
     private func reviewTask(_ row: Work) {
@@ -503,7 +505,12 @@ struct WorkList: View {
         includeFile = false
         model.presentCheckpoint(row)
         handoff = row
-        if model.isolatedReply == nil, model.isolatedMessage == nil {
+        if let pending = model.isolatedPending, pending.session == row.session, pending.action == "preview" {
+            // Chat and draft previews share the wire format. Only the exact
+            // request opened as a chat can return to that mode.
+            includeFile = pending.includeFile
+            reviewMode = pending.taskMode == true ? .task : (pending.id == chatPreviewID ? .chat : .draft)
+        } else if model.isolatedReply == nil, model.isolatedMessage == nil {
             reviewTask(row)
         }
     }
@@ -812,9 +819,13 @@ private struct TaskConsent: View {
         let result = reply.result
         let items = result.excerpts ?? []
         Section("Review task") {
-            Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
-            Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
-            Text("Personal work only. \(destination) can edit included files and add source files in their folders without further approval. Exclude sensitive material.")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
+                Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
+                    .font(.subheadline)
+                Text("Personal work only. Exclude sensitive text and files. \(destination) can edit included files and add source files in their folders without asking again.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             NavigationLink("Review files (\(files.count - excluded.count) included)") {
                 List(files.indices, id: \.self) { index in
                     Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
@@ -833,10 +844,13 @@ private struct TaskConsent: View {
         }
         Section {
             if model.supportsContinuity {
-                Toggle("Save a follow-up chat", isOn: $saveChat)
-                if saveChat { Text("Saved on your Mac for seven days. Follow-ups can’t edit files.") }
+                Toggle(isOn: $saveChat) {
+                    Text("Save a follow-up chat")
+                    Text("Seven days on your Mac. Chat can’t edit files.")
+                }
             }
             Text("Up to 64 files, 12 steps, 10 minutes. No shell, tests or deployments. Extra usage may apply.")
+                .font(.footnote).foregroundStyle(.secondary)
             if let seconds = result.previewExpiresAt {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -856,7 +870,7 @@ private struct TaskConsent: View {
                     Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
                 }
             }
-            Toggle("I stopped the original agent and checked that no other edits or operations are running.", isOn: $stopped)
+            Toggle("The original agent is stopped and will stay stopped. No other edits or operations are running.", isOn: $stopped)
                 .accessibilityIdentifier("task-stopped").disabled(expired)
             if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
             Button {
