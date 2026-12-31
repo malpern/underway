@@ -1017,7 +1017,12 @@ private struct TaskConsent: View {
                 }
             }
             if !model.canApply(reply) { Text("Reopen when the Mac is online and the task is idle.").font(.footnote) }
-            Text("Personal · Edit files and add source · May use paid credit").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 3) {
+                Text("Personal · Edit files and add source · May use paid credit")
+                if saveChat && model.supportsContinuity {
+                    Text("Shares context · Saves chat on Mac for 7 days")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
             Text("I confirm the original agent and other operations will remain stopped.").font(.footnote.weight(.medium))
             Button {
                 if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }

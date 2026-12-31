@@ -425,6 +425,7 @@ extension PauseTests {
         let submit = app.buttons["task-continue"]
         XCTAssertFalse(app.switches["task-stopped"].exists)
         XCTAssertFalse(app.switches["task-excerpt-0"].exists)
+        XCTAssertTrue(app.staticTexts["Shares context · Saves chat on Mac for 7 days"].exists)
         if !submit.isHittable { app.swipeUp() }
         XCTAssertTrue(submit.isEnabled)
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
