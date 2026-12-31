@@ -172,7 +172,7 @@ private struct Expanded: View {
             let shown = board.shown.filter { !$0.grouped(at: context.date) && !$0.groupedPause(at: context.date) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown.prefix(Board.most)) { work in
-                    Row(work: work, now: context.date, hasOffer: work.session.flatMap { board.lowCapacity[$0] }?.current(at: context.date) == true, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
+                    Row(work: work, board: board, now: context.date, hasOffer: work.session.flatMap { board.lowCapacity[$0] }?.current(at: context.date) == true, showsSteps: shown.count == 1, isAsking: board.asking == work.id, keyed: board.keyed, app: board.door(work)?.app, open: { board.open(work) }, pick: { board.pick(work) }) { board.answer(work, $0) }
                         .contextMenu {
                             if let session = work.session, board.localProjects[session] != nil {
                                 Button("Handoff…") { board.prepareCheckpoint(session) }
@@ -194,6 +194,9 @@ private struct Expanded: View {
                                 Menu(item.title + " — " + item.pauseDetail(at: context.date)) {
                                     if let session = item.session, board.localProjects[session] != nil {
                                         Button("Handoff…") { board.prepareCheckpoint(session) }
+                                    }
+                                    if !item.gallery.isEmpty {
+                                        Button("See Result") { ResultWindow.show(item, board: board) }
                                     }
                                     Button("Open conversation") { board.open(item) }.disabled(board.door(item) == nil)
                                     Button("Dismiss") { board.hideThread(item) }
@@ -223,8 +226,15 @@ private struct Expanded: View {
                 if let latest = completed.first {
                     Menu {
                         ForEach(completed) { item in
-                            Button(item.title + " — " + item.subtitle(at: context.date)) { board.open(item) }
-                                .disabled(board.door(item) == nil)
+                            if item.gallery.isEmpty {
+                                Button(item.title + " — " + item.subtitle(at: context.date)) { board.open(item) }
+                                    .disabled(board.door(item) == nil)
+                            } else {
+                                Menu(item.title) {
+                                    Button("See Result") { ResultWindow.show(item, board: board) }
+                                    Button("Open conversation") { board.open(item) }.disabled(board.door(item) == nil)
+                                }
+                            }
                         }
                         Divider()
                         Button("Dismiss all \(completed.count)") { board.clearCompleted(completed) }
@@ -267,6 +277,7 @@ private struct Expanded: View {
 
 private struct Row: View {
     let work: Work
+    let board: Board
     let now: Date
     let hasOffer: Bool
     let showsSteps: Bool
@@ -286,13 +297,22 @@ private struct Row: View {
             } else if work.state == .needsYou, work.question != nil {
                 Button(action: pick) { line }.buttonStyle(.plain).accessibilityHint("Shows the choices")
             } else {
-                if let app { Button(action: open) { line }.buttonStyle(Opens()).accessibilityHint("Opens \(app)") } else { line }
+                if let app { Button(action: open) { line }.buttonStyle(Opens()).help("Open in \(app)").accessibilityHint("Opens \(app)") } else { line }
                 if showsSteps, work.isRunning, !work.steps.isEmpty { Steps(work: work).padding(.top, 13) }
+            }
+            if !work.gallery.isEmpty {
+                Button { ResultWindow.show(work, board: board) } label: {
+                    Label("See Result", systemImage: "photo.on.rectangle")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.white.opacity(0.12), in: Capsule())
+                }.buttonStyle(.plain).padding(.leading, 42).padding(.top, 6)
+                    .help("See Result").accessibilityValue("\(work.gallery.count) screenshots")
             }
         }
         .foregroundStyle(.white)
         .padding(.vertical, 8)
-        .help(isAsking ? "" : app.map { "Open in \($0)" } ?? "")
+
     }
 
     private var line: some View {

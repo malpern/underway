@@ -39,6 +39,23 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public var estimatedFinish: Date?
     var interrupted: Bool?
     var firstVisible: Date?
+
+    public struct Screenshot: Codable, Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let caption: String?
+        public var key: String { "result-" + id.uuidString }
+    }
+    public var screenshots: [Screenshot]?
+    public var gallery: [Screenshot] { screenshots ?? [] }
+
+    // Permission requests temporarily borrow the conversation's start time.
+    public func currentGallery(in rows: [Work]) -> [Screenshot] {
+        guard let anchor = gallery.first?.id else { return [] }
+        return rows.first { row in
+            row.id == id && row.gallery.contains { $0.id == anchor }
+        }?.gallery ?? []
+    }
+
     var blockedSince: Date?
     /// The conversation it belongs to, as Little Herd names it: `claude:…` or `codex:…`.
     public var session: String?

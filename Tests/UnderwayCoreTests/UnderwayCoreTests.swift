@@ -370,3 +370,59 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     _ = try d.store.answer("Sample", question: id, with: "Yes")
     #expect(try d.store.taskTimings().rows.last?.median == 26)
 }
+
+@Test func screenshotsAreSnapshotsAndStayWithOneRun() async throws {
+    let d = Desk()
+    let c = d.command()
+    try d.store.start("Demo")
+    let image = d.folder.appending(path: "private-name.png")
+    let data = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+    try data.write(to: image)
+    let args = ["result","Demo","--picture",image.path,"--caption","After"]
+    d.pass(12)
+    #expect(await c.run(args).status == 0)
+    d.pass(4)
+    #expect(await c.run(args).status == 0)
+    let attached = try d.store.find("Demo")
+    #expect(attached.gallery.count == 1)
+    let file = d.store.imageFile(try #require(attached.gallery.first))
+    try Data("invalid".utf8).write(to: image)
+    #expect(await c.run(args).status != 0)
+    try FileManager.default.removeItem(at: image)
+    #expect(await c.run(args).status != 0)
+    #expect(try Data(contentsOf: file).count > 0)
+    try d.store.finish("Demo", line: "Ready")
+    let work = try d.store.find("Demo")
+    let json = String(decoding: try JSONEncoder().encode(work), as: UTF8.self)
+    #expect(!json.contains("private-name"))
+    #expect(json.contains("After"))
+    #expect(try d.store.taskTimings().rows.first?.value == "12 sec · 1 sample")
+    try d.store.start("Demo")
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    let next = try d.store.find("Demo")
+    #expect(!String(decoding: try JSONEncoder().encode(next), as: UTF8.self).contains("After"))
+}
+
+@Test(arguments: [true, false])
+func hiddenReportsLoseExpiredScreenshots(retired: Bool) throws {
+    let d = Desk()
+    let row = try d.store.start("Demo", session: "one")
+    let image = d.folder.appending(path: "preview.png")
+    let data = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+    try data.write(to: image)
+    var other = d.store
+    other.reportingSession = "two"
+    #expect(throws: Store.Problem.self) { try other.attach(row.title, picture: image, caption: nil) }
+    if !retired { try d.store.finish(row.title, line: "Paused", stuck: true) }
+    try d.store.attach(row.title, picture: image, caption: "Details")
+    let attached = try d.store.find(row.title)
+    let file = d.store.imageFile(try #require(attached.gallery.first))
+    if retired { try d.store.retire(attached) }
+    d.pass(86399)
+    try d.store.pruneCompleted()
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    d.pass(1)
+    try d.store.pruneCompleted()
+    #expect(try d.store.find(row.title).gallery.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+}

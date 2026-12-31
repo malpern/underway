@@ -216,7 +216,20 @@ public actor Cloud: Mailbox {
 
     public func remove(_ names: [String]) async throws {
         guard !names.isEmpty else { return }
-        _ = try await database.modifyRecords(saving: [], deleting: names.map { .init(recordName: $0, zoneID: zone.zoneID) })
+        let ids = names.map { CKRecord.ID(recordName: $0, zoneID: zone.zoneID) }
+        let result = try await database.modifyRecords(saving: [], deleting: ids, atomically: false)
+        for deletion in result.deleteResults.values {
+            do { try deletion.get() }
+            catch let error as CKError where error.code == .unknownItem { continue }
+        }
+    }
+
+    /// Recover an asset missed by the incremental feed, only on demand.
+    public func screenshot(_ shot: Work.Screenshot) async throws -> Data? {
+        try await prepare()
+        let record = try await database.record(for: .init(recordName: shot.key, zoneID: zone.zoneID))
+        guard let url = (record["file"] as? CKAsset)?.fileURL else { return nil }
+        return try Data(contentsOf: url)
     }
 }
 

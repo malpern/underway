@@ -24,6 +24,7 @@ public struct Command: Sendable {
       underway stuck  "Pack fix" "TestFlight refused the build"
       underway done   "Pack fix" "Ready to try"
       underway remove "Pack fix"
+      underway result "Pack fix" --picture screen.png [--caption "Updated layout"]
       underway visible "Pack fix"         first screenshot, preview or build shared
       underway timings [days]             medians, default 7 days, up to 30
       underway list
@@ -70,6 +71,7 @@ public struct Command: Sendable {
             "start": (1...2, ["--steps", "--agent", "--eta-seconds"]), "update": (1...2, ["--step", "--eta-seconds"]),
             "ask": (2...2, ["--why", "--option", "--recommend", "--picture", "--timeout"]), "wait": (1...1, ["--timeout"]),
             "stuck": (2...2, []), "done": (2...2, []), "remove": (1...1, []), "list": (0...0, []),
+            "result": (1...1, ["--picture", "--caption"]),
             "visible": (1...1, []), "timings": (0...1, []),
         ]
         guard let rule = allowed[verb] else { throw Store.Problem("Unknown command \"\(verb)\". Try: underway help") }
@@ -102,6 +104,9 @@ public struct Command: Sendable {
             remaining = seconds
         }
         switch verb {
+        case "result":
+            guard let path = flags["--picture"] else { throw Store.Problem("Give a screenshot with --picture.") }
+            try store.attach(words[0], picture: URL(filePath: path).absoluteURL, caption: flags["--caption"])
         case "visible": try store.visible(words[0])
         case "timings":
             guard let days = Double(words.first ?? "7"), days > 0, days <= 30 else {

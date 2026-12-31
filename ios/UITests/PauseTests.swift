@@ -2,6 +2,40 @@ import XCTest
 
 final class PauseTests: XCTestCase {
     @MainActor
+    func testResultGallery() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["UNDERWAY_PAUSE_PREVIEW"] = "1"
+        app.launchEnvironment["UNDERWAY_GALLERY_PREVIEW"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ title: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let button = app.buttons["See Result"]
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        capture("Task")
+        button.tap()
+        XCTAssertTrue(app.staticTexts["1 of 2"].waitForExistence(timeout: 5))
+        capture("Gallery")
+        app.buttons["Next screenshot"].tap()
+        XCTAssertTrue(app.staticTexts["2 of 2"].waitForExistence(timeout: 4))
+        app.buttons["Zoom in"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Zoom out"].firstMatch.waitForExistence(timeout: 3))
+        app.buttons["Zoom out"].firstMatch.tap()
+        app.buttons["Previous screenshot"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 2"].waitForExistence(timeout: 3))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(button.waitForExistence(timeout: 3))
+        #endif
+    }
+
+
+    @MainActor
     func testTimingStatus() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

@@ -606,3 +606,40 @@ private actor SlowMail: Mailbox {
     board.checkpoints.refresh([:], prompts: [:])
     #expect(link.pollInterval(at: start) == 300)
 }
+
+@MainActor @Test func galleryRetriesAndCleansUpWithoutChangingTheCard() async throws {
+    actor Mail: Mailbox {
+        var ids = Set<String>()
+        var attempts = 0
+        func news() -> [Letter] { [] }
+        func leave(_ letter: Letter) throws {
+            attempts += 1
+            if attempts == 1 { throw URLError(.notConnectedToInternet) }
+            if let file = letter.file, try Data(contentsOf: file) == Data([1]) { ids.insert(letter.name) }
+        }
+        func remove(_ names: [String]) { ids.subtract(names) }
+    }
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder, now: { start })
+    var row = try store.start("Preview")
+    let card = Card([row], now: start)
+    let shot = Work.Screenshot(id: UUID(), caption: "Not on the Lock Screen")
+    row.screenshots = [shot]
+    #expect(Card([row], now: start) == card)
+    let file = store.imageFile(shot)
+    try Data([1]).write(to: file)
+    let mail = Mail()
+    let delivery = GalleryDelivery()
+    for _ in 0..<3 {
+        delivery.sync([row], store: store, mail: mail)
+        await delivery.pending?.value
+    }
+    #expect(await mail.attempts == 2)
+    #expect(await mail.ids == [shot.key])
+    let restarted = GalleryDelivery()
+    restarted.observe(Letter(shot.key, file: file))
+    restarted.sync([], store: store, mail: mail)
+    await restarted.pending?.value
+    #expect(await mail.ids.isEmpty)
+}

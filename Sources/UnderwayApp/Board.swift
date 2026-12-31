@@ -125,6 +125,7 @@ final class Board {
         }
     }
     private(set) var samples: [Work] = []
+    func resultFile(_ shot: Work.Screenshot) -> URL { store.imageFile(shot) }
     var phoneWork: [Work] {
         work + inbox.visible(samples, prompts: [:]).map { sample in
             HandoffRehearsal.labeled(sample, offer: lowCapacity[sample.id])
