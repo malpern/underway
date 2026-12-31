@@ -10,7 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let store = Store(folder: Store.standardFolder())
-        let board = Board(store: store)
+        let ledger = URL.homeDirectory.appending(path: ".local/state/little-herd-sim/assignments.json")
+        let board = Board(store: store, simulatorFile: ProcessInfo.processInfo.environment["UNDERWAY_HOME"] == nil
+            ? ledger : store.folder.appending(path: ".assignments"))
         self.board = board
         island = IslandController(board: board)
         board.watch()

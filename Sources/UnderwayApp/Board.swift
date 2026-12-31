@@ -55,7 +55,10 @@ final class Board {
     /// Lets the person feel and hear the news. Tests pass their own.
     @ObservationIgnored private let tell: @MainActor (Work) -> Void
 
-    init(store: Store, tell: @escaping @MainActor (Work) -> Void = Board.tellPerson) { (self.store, self.tell) = (store, tell) }
+    private let simulatorFile: URL?
+    init(store: Store, simulatorFile: URL? = nil, tell: @escaping @MainActor (Work) -> Void = Board.tellPerson) {
+        (self.store, self.tell, self.simulatorFile) = (store, tell, simulatorFile)
+    }
 
     static func tellPerson(_ news: Work) {
         Haptic.play(.generic)
@@ -224,10 +227,13 @@ final class Board {
             do { try store.dismiss(block); return false } catch { return true }
         }
         let originals = Dictionary(reported.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let rows = Work.together(reported, seen, now: Date()).map { work in
+        let combined = Work.together(reported, seen, now: Date())
+        let labels = SimulatorAssignment.labels(at: simulatorFile, for: combined.map { originals[$0.id] ?? $0 })
+        let rows = combined.map { work in
             var work = work
             work.link = work.phoneLink(conversations) ?? work.link
             if let original = originals[work.id], work.link != original.link { try? store.remember(work) }
+            work.simulator = labels[work.id]
             if store.compacting(work, prompt: work.session.flatMap { prompts[$0] }) {
                 work.isCompacting = true
                 work.isYourTurn = nil

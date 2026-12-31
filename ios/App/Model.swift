@@ -105,6 +105,7 @@ final class Model {
                     renderer.scale = 2
                     pictures[shot.key] = renderer.uiImage
                 }
+                task.simulator = "Air · iPhone 18 Pro · iOS 27.3"
                 task.screenshots = shots
                 sample.work = [task]
                 reach = .fine

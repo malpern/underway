@@ -45,6 +45,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
         public let caption: String?
         public var key: String { "result-" + id.uuidString }
     }
+    public var simulator: String?
     public var screenshots: [Screenshot]?
     public var gallery: [Screenshot] { screenshots ?? [] }
 
