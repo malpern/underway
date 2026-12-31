@@ -86,6 +86,29 @@ final class Model {
                 isolatedPending = request
                 taskProgress = IsolatedRequest.statusLine("Waiting for Codex · Step 1 · 10s")
             }
+            if ProcessInfo.processInfo.environment["UNDERWAY_GALLERY_PREVIEW"] == "1" {
+                var task = rows[0]
+                task.isYourTurn = nil
+                task.pauseReason = nil
+                task.title = "Release checks"
+                task.steps = ["Build", "Test", "Install"]
+                task.step = 1
+                task.line = "Checking the iPhone app"
+                let shots = [Work.Screenshot(id: UUID(), caption: "Tests complete"),
+                             Work.Screenshot(id: UUID(), caption: "Build started")]
+                for (index, shot) in shots.enumerated() {
+                    var pictured = task
+                    pictured.step = index == 0 ? 2 : 0
+                    pictured.line = index == 0 ? "Ready to install" : "Building the app"
+                    let renderer = ImageRenderer(content: Row(work: pictured).padding(20).frame(width: 370)
+                        .foregroundStyle(.white).background(Color(white: 0.12)).environment(\.colorScheme, .dark))
+                    renderer.scale = 2
+                    pictures[shot.key] = renderer.uiImage
+                }
+                task.screenshots = shots
+                sample.work = [task]
+                reach = .fine
+            }
             receive(sample)
             if ProcessInfo.processInfo.arguments.contains("-localCard") {
                 if CardKey.seal == nil { CardKey.keep(Seal().text) }
@@ -123,7 +146,14 @@ final class Model {
 
     private func look() async {
         do {
-            for letter in try await cloud.news() { read(letter) }
+            let letters = try await cloud.news()
+            for letter in letters { read(letter) }
+            if let desk, !letters.isEmpty {
+                let active = Set(desk.work.flatMap(\.gallery).map(\.key))
+                for key in pictures.keys where key.hasPrefix("result-") && !active.contains(key) {
+                    pictures[key] = nil
+                }
+            }
             lookedAt = Date()
             if reach != .fine { reach = work.isEmpty && !hasDesk ? .noMac : .fine }
         } catch {
@@ -191,6 +221,9 @@ final class Model {
                 (self.sending, isWaitingForMac) = (nil, false)
                 landed += 1
             }
+        } else if letter.name.hasPrefix("result-"), let file = letter.file,
+                  let data = try? Data(contentsOf: file) {
+            pictures[letter.name] = UIImage(data: data)
         } else if letter.name.hasPrefix("picture-"), let file = letter.file, let data = try? Data(contentsOf: file) {
             pictures[String(letter.name.dropFirst("picture-".count))] = UIImage(data: data)
         }

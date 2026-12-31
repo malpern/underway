@@ -79,7 +79,10 @@ public struct Store: Sendable {
             } else if let duration = prediction(for: work, at: time) {
                 work.estimatedFinish = time + duration
             }
-            return try write(work)
+            let old = try? find(title)
+            let saved = try write(work)
+            if let old { discardGallery(old) }
+            return saved
         }
     }
 
@@ -208,7 +211,11 @@ public struct Store: Sendable {
     public func remove(_ name: String) throws {
         try locked {
             let file = file(Self.slug(name))
-            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            if FileManager.default.fileExists(atPath: file.path) {
+                let old = try? read(file)
+                try FileManager.default.removeItem(at: file)
+                if let old { discardGallery(old) }
+            }
         }
     }
 
@@ -217,7 +224,10 @@ public struct Store: Sendable {
         try locked {
             for work in seen where work.state == .done {
                 let file = file(work.id)
-                if (try? read(file)) == work { try FileManager.default.removeItem(at: file) }
+                if (try? read(file)) == work {
+                    try FileManager.default.removeItem(at: file)
+                    discardGallery(work)
+                }
             }
         }
     }
@@ -239,7 +249,7 @@ public struct Store: Sendable {
         return try decoder.decode(Work.self, from: Data(contentsOf: file))
     }
 
-    private func write(_ work: Work) throws -> Work {
+    func write(_ work: Work) throws -> Work {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
