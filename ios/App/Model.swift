@@ -506,6 +506,7 @@ final class Model {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    private var delayedChatPreview: IsolatedReply?
     private var expiredSample = false
     private var sampleChats: [UUID: SuccessorChat] = [:]
     #endif
@@ -586,7 +587,12 @@ final class Model {
                     value.previewExpiresAt = Date().timeIntervalSince1970 + (expire ? -1 : 300)
                     expiredSample = true
                 }
-                accept(IsolatedReply(request, value))
+                if request.action == "preview", !request.includeFile,
+                   ProcessInfo.processInfo.environment["REOPEN_CHAT_PREVIEW"] == "1" {
+                    delayedChatPreview = IsolatedReply(request, value)
+                } else {
+                    accept(IsolatedReply(request, value))
+                }
             }
             return
         }
@@ -635,6 +641,12 @@ final class Model {
 
     func presentCheckpoint(_ row: Work) {
         openSession = row.session
+        #if DEBUG && targetEnvironment(simulator)
+        if let reply = delayedChatPreview, reply.session == row.session {
+            delayedChatPreview = nil
+            Task { if isolatedPending?.id == reply.id { accept(reply) } }
+        }
+        #endif
         isolatedMessage = nil
         isolatedReply = row.session.flatMap { key in
             guard let (stamp, reply) = recovered[key], Date().timeIntervalSince(stamp) < 900 else { return nil }

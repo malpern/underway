@@ -229,7 +229,10 @@ extension PauseTests {
         for key in ["UNDERWAY_PAUSE_PREVIEW", "ISOLATED_PREVIEW", "CONTINUITY_PREVIEW", "TASK_PREVIEW"] {
             app.launchEnvironment[key] = "1"
         }
-        if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
+        if reverse {
+            app.launchEnvironment["REVERSE_PREVIEW"] = "1"
+            app.launchEnvironment["REOPEN_CHAT_PREVIEW"] = "1"
+        }
         app.launch()
         defer { app.terminate() }
         func capture() {
@@ -241,10 +244,13 @@ extension PauseTests {
         XCTAssertTrue(offer.waitForExistence(timeout: 15))
         capture()
         offer.tap()
-        if app.descendants(matching: .any)["task-files"].firstMatch.exists {
-            app.buttons["More options"].tap()
-        }
+        XCTAssertTrue(app.buttons["More options"].waitForExistence(timeout: 5))
+        app.buttons["More options"].tap()
         app.buttons["Conversation only"].tap()
+        if reverse {
+            app.buttons["Done"].tap()
+            offer.tap()
+        }
         let excerpt = app.switches["excerpt-0"].firstMatch
         XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
         let proceed = app.buttons["start-chat"]
@@ -369,8 +375,14 @@ extension PauseTests {
             XCTAssertTrue(control.waitForExistence(timeout: 5))
             control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         }
-        toggle("task-excerpt-0")
         let submit = app.buttons["task-continue"]
+        if reverse {
+            toggle("task-stopped")
+            XCTAssertFalse(submit.isEnabled)
+            toggle("task-stopped")
+            app.swipeDown()
+        }
+        toggle("task-excerpt-0")
         if !submit.exists || !submit.isHittable { app.swipeUp() }
         XCTAssertFalse(submit.isEnabled)
         toggle("task-stopped")
