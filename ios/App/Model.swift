@@ -217,6 +217,11 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
+        if let receipt = isolatedReply, receipt.result.finished == true, let chat = receipt.result.chatRef,
+           let row = desk.work.first(where: { $0.session == receipt.session }),
+           successor(row)?.id == chat.id, sourceStamp?.request == receipt.id {
+            arrival = receipt.id
+        }
         let obsolete = desk.work.compactMap { row -> String? in
             guard let key = row.session, let link = transfers[key],
                   link.server == desk.checkpointServer, row.updated >= link.sourceUpdated,
