@@ -33,6 +33,8 @@ struct Status: View {
                     Section {
                         ForEach(timings.rows, id: \.label) { row in
                             fact(row.label, row.value).monospacedDigit()
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(row.label + ", " + row.value))
                         }
                     } header: { Text("Task timings · 7-day median") }
                       footer: { Text(TaskTimings.explanation) }

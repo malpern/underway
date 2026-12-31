@@ -12,9 +12,9 @@ final class PauseTests: XCTestCase {
         XCTAssertTrue(app.buttons["Options"].waitForExistence(timeout: 12))
         app.buttons["Options"].tap()
         app.buttons["Status"].tap()
-        XCTAssertTrue(app.staticTexts["First visible result"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["2 min · 3 samples"].exists)
-        XCTAssertTrue(app.staticTexts["No samples"].exists)
+        XCTAssertTrue(app.staticTexts["First visible result, 2 min · 3 samples"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Waiting for you, 27 sec · 1 sample"].exists)
+        XCTAssertTrue(app.staticTexts["Recovery, No samples"].exists)
         let image = XCTAttachment(screenshot: app.screenshot())
         image.lifetime = .keepAlways
         add(image)
