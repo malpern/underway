@@ -197,42 +197,11 @@ struct WorkList: View {
         }
         .sheet(item: $handoff) { row in
             NavigationStack {
-                List {
-                    Section {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(row.title).font(.headline)
-                            if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
-                               model.isolatedReply?.result.chat == nil {
-                                if reviewMode == .task && model.supportsTask {
-                                    let from = row.provider == .claude ? "Claude" : "Codex"
-                                    let to = row.provider == .claude ? "Codex" : "Claude"
-                                    Text("\(from) \(offer.remaining.formatted())% → \(to) \(offer.alternate.formatted())%")
-                                        .foregroundStyle(.secondary).font(.subheadline)
-                                } else {
-                                    Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                    CapacityLine(row: row, offer: offer)
-                                }
-                                if offer.remaining <= 2 {
-                                    Text("Save progress and stop safely before handing off edits.").font(.footnote)
-                                }
-                            } else {
-                                Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
-                        Section { Text(verbatim: message).foregroundStyle(.secondary) }
-                    }
-                    if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
-                        isolatedSection(row)
-                    } else {
-                        recoverySection(row)
-                    }
+                Group {
+                    if compact(row) { transfer(row) }
+                    else { detail(row) }
                 }
-                .listSectionSpacing(12)
-                .navigationTitle("Handoff")
+                .navigationTitle(compact(row) ? row.title : "Handoff")
                 .onChange(of: model.arrival) { _, id in
                     if let id, model.isolatedReply?.id == id, model.successor(row) != nil {
                         celebrating = id
@@ -271,7 +240,7 @@ struct WorkList: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { handoff = nil } }
                 }
             }
-            .presentationDetents(model.isolatedPending?.action == "takeover" || celebrating != nil ? [.medium, .large] : [.large])
+            .presentationDetents(compact(row) ? [.height(model.isolatedPending?.action == "takeover" || celebrating != nil ? 320 : 500), .large] : [.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $permissions) { row in
@@ -308,6 +277,82 @@ struct WorkList: View {
         .sensoryFeedback(.success, trigger: model.landed)
         .sensoryFeedback(.error, trigger: model.failed)
         .task(id: phase == .active) { if phase == .active { await model.follow() } }
+    }
+
+    private func compact(_ row: Work) -> Bool {
+        guard reviewMode == .task, model.supportsTask else { return false }
+        if let pending = model.isolatedPending {
+            return pending.session == row.session && pending.taskMode == true
+        }
+        guard let reply = model.isolatedReply, reply.session == row.session else { return false }
+        return reply.result.taskFiles != nil || (model.arrival == reply.id && model.successor(row) != nil)
+    }
+
+    private func transfer(_ row: Work) -> some View {
+        let destination = row.provider == .claude ? "Codex" : "Claude"
+        let pending = model.isolatedPending
+        let reply = model.isolatedReply
+        let arrived = reply != nil && model.arrival == reply?.id && model.successor(row) != nil
+        return ScrollView {
+            VStack(spacing: 16) {
+                TransferRoute(row: row, offer: model.capacity(row, at: Date()), busy: pending != nil, arrived: arrived)
+                if arrived {
+                    Text("Continued in \(destination)").font(.title2.bold())
+                        .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + destination) }
+                    Text(reply?.result.changed?.isEmpty == true ? "No changes · Tests haven’t run" : "Tests haven’t run")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if let pending {
+                    HandoffStatus(model: model, message: pending.action == "preview" ? "Preparing on Mac…" :
+                        (model.taskProgress ?? "Waiting for Mac…"), showSpinner: false)
+                    if pending.action == "takeover" {
+                        Button("Stop handoff", role: .destructive) { model.stopTask() }.disabled(model.stoppingTask)
+                    }
+                } else if let reply, let files = reply.result.taskFiles {
+                    TaskConsent(model: model, reply: reply, destination: destination, files: files, previous: previousScope) { scope in
+                        previousScope = scope
+                        model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
+                    }.id(reply.id)
+                }
+            }.padding(.horizontal, 22).padding(.vertical, 12).frame(maxWidth: .infinity)
+        }.scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func detail(_ row: Work) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.title).font(.headline)
+                    if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
+                       model.isolatedReply?.result.chat == nil {
+                        if reviewMode == .task && model.supportsTask {
+                            let from = row.provider == .claude ? "Claude" : "Codex"
+                            let to = row.provider == .claude ? "Codex" : "Claude"
+                            Text("\(from) \(offer.remaining.formatted())% → \(to) \(offer.alternate.formatted())%")
+                                .foregroundStyle(.secondary).font(.subheadline)
+                        } else {
+                            Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            CapacityLine(row: row, offer: offer)
+                        }
+                        if offer.remaining <= 2 {
+                            Text("Save progress and stop safely before handing off edits.").font(.footnote)
+                        }
+                    } else {
+                        Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let message = model.isolatedMessage, model.isolatedReply?.result.scope == nil {
+                Section { Text(verbatim: message).foregroundStyle(.secondary) }
+            }
+            if model.supportsIsolation || model.isolatedPending?.action == "takeover" {
+                isolatedSection(row)
+            } else {
+                recoverySection(row)
+            }
+        }
+        .listSectionSpacing(12)
     }
 
     private func canPrepare(_ row: Work) -> Bool {
@@ -347,24 +392,15 @@ struct WorkList: View {
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let summary = reply.result.taskSummary {
-            if celebrating == reply.id, let chat = model.successor(row) {
-                Section {
-                    Label("Continued in \(chat.agent)", systemImage: "checkmark.circle.fill")
-                        .font(.headline).foregroundStyle(.green)
-                        .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + chat.agent) }
-                    Text(reply.result.changed?.isEmpty == true ? "No changes · Tests haven’t run." : "Tests haven’t run.").font(.footnote).foregroundStyle(.secondary)
+            let changes = reply.result.changed ?? []
+            Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
+                if let info = reply.result.chatRef {
+                    NavigationLink("Open conversation") { Dialogue(model: model, initial: info) }
                 }
-            } else {
-                let changes = reply.result.changed ?? []
-                Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
-                    if let info = reply.result.chatRef {
-                        NavigationLink("Open conversation") { Dialogue(model: model, initial: info) }
-                    }
-                    Text(verbatim: summary).textSelection(.enabled)
-                    ForEach(changes, id: \.self) { name in Text(verbatim: name) }
-                    Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
-                    Button("Review current work") { reviewTask(row) }
-                }
+                Text(verbatim: summary).textSelection(.enabled)
+                ForEach(changes, id: \.self) { name in Text(verbatim: name) }
+                Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
+                Button("Review current work") { reviewTask(row) }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let chat = reply.result.chat {
@@ -660,11 +696,12 @@ private struct Nothing: View {
 private struct HandoffStatus: View {
     let model: Model
     let message: String
+    var showSpinner = true
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if model.isolatedPending != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            if showSpinner && model.isolatedPending != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
             Text(verbatim: message)
             if let work = model.pendingEstimate {
                 Spacer(minLength: 0)
@@ -901,47 +938,52 @@ private struct TaskConsent: View {
 
     var body: some View {
         let result = reply.result
-        Section {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
-                Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
-                    .font(.footnote).foregroundStyle(.secondary)
+        let count = files.count - excluded.count
+        let title = [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")
+        let identity = [result.source, result.destination].compactMap { $0 }.joined(separator: " → ")
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                Text(verbatim: title).font(.headline)
+                Text(verbatim: identity).font(.caption).foregroundStyle(.secondary)
             }
-            NavigationLink {
-                List(files.indices, id: \.self) { index in
-                    Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
-                        var next = excluded
-                        if on { next.remove(index) } else { next.insert(index) }
-                        exclusions = next
-                    }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
-                }.navigationTitle("Included files")
-            } label: {
-                Label("Edit access · \(files.count - excluded.count) files", systemImage: "folder")
-            }.accessibilityIdentifier("task-files")
-            NavigationLink {
-                List {
-                    Section("Share at least one request") {
-                        ForEach(items.indices, id: \.self) { index in
-                            Toggle(isOn: Binding { selected.contains(index) } set: { on in
-                                var next = selected
-                                if on { next.insert(index) } else { next.remove(index) }
-                                selection = next
-                            }) { Text(verbatim: items[index]) }.accessibilityIdentifier("task-excerpt-\(index)")
+            HStack(spacing: 10) {
+                NavigationLink {
+                    List(files.indices, id: \.self) { index in
+                        Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
+                            var next = excluded
+                            if on { next.remove(index) } else { next.insert(index) }
+                            exclusions = next
+                        }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
+                    }.navigationTitle("Included files")
+                } label: {
+                    Label("\(count) files", systemImage: "folder").frame(minHeight: 32)
+                }.accessibilityIdentifier("task-files")
+                NavigationLink {
+                    List {
+                        Section("Share at least one request") {
+                            ForEach(items.indices, id: \.self) { index in
+                                Toggle(isOn: Binding { selected.contains(index) } set: { on in
+                                    var next = selected
+                                    if on { next.insert(index) } else { next.remove(index) }
+                                    selection = next
+                                }) { Text(verbatim: items[index]) }.accessibilityIdentifier("task-excerpt-\(index)")
+                            }
                         }
-                    }
-                    if model.supportsContinuity { Toggle("Save a follow-up chat", isOn: Binding { saveChat } set: { saveChoice = $0 }) }
-                    Text("Up to 64 changes in 12 steps or 10 minutes. No shell, tests or deployments.")
-                }.navigationTitle("Shared context")
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(selected.isEmpty ? "Choose a request" : "Shared context · \(selected.count)").font(.subheadline.weight(.medium))
-                    ForEach(selected.sorted(), id: \.self) { index in
-                        Text(verbatim: items[index].hasPrefix("Request\n") ? String(items[index].dropFirst(8)) : items[index]).font(.footnote).foregroundStyle(.secondary)
-                    }
+                        if model.supportsContinuity {
+                            Toggle("Save a follow-up chat", isOn: Binding { saveChat } set: { saveChoice = $0 })
+                            Text("Seven days on your Mac. Chat can’t edit files.")
+                        }
+                        Text("Up to 64 files in 12 steps or 10 minutes. No shell, tests or deployments.")
+                    }.navigationTitle("Shared context")
+                } label: {
+                    Label(selected.isEmpty ? "Choose request" : "Context · \(selected.count)", systemImage: "text.bubble")
+                        .frame(minHeight: 32)
                 }
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.primary).font(.subheadline)
+            ForEach(selected.sorted(), id: \.self) { index in
+                Text(verbatim: items[index].hasPrefix("Request\n") ? String(items[index].dropFirst(8)) : items[index])
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }
-        Section {
             if let seconds = result.previewExpiresAt {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -951,28 +993,85 @@ private struct TaskConsent: View {
                                                   excerpts: Set(selected.map { items[$0] }), saveChat: saveChat))
                         }.accessibilityIdentifier("task-refresh")
                             .onAppear { expired = true }
-                    } else {
-                        Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
-                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if deadline.timeIntervalSince(tick.date) < 60 {
+                        Text("Review expires in \(deadline, style: .timer)").font(.caption).monospacedDigit()
                     }
                 }
             }
-            if !model.canApply(reply) { Text("Reopen Handoff when the Mac is online and the task is idle.") }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Personal work only · Shares context and allows edits and new source files in included folders. Paid usage may apply.")
-                if saveChat && model.supportsContinuity { Text("Follow-up chat · 7 days on Mac · No further edits") }
-                Text("I confirm the original agent is stopped and will stay stopped. No other operations are running.").fontWeight(.medium)
-                Button {
-                    if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
-                } label: {
-                    Text("Hand off to \(destination)").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+            if !model.canApply(reply) { Text("Reopen when the Mac is online and the task is idle.").font(.footnote) }
+            Text("Personal only · Edit and add source · Paid usage may apply").font(.caption).foregroundStyle(.secondary)
+            Text("I confirm all writers and operations are stopped and will stay stopped.").font(.footnote.weight(.medium))
+            Button {
+                if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
+            } label: {
+                Text("Hand off to \(destination)").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .accessibilityIdentifier("task-continue")
+            .accessibilityHint("Confirms all writers and operations are stopped. Shares context and allows editing and new source files.")
+            .disabled(!ready)
+        }.multilineTextAlignment(.center)
+    }
+}
+
+/// Capacity rings show measured allowance. No animation implies an estimated percent complete.
+private struct TransferRoute: View {
+    let row: Work
+    let offer: CapacityOffer?
+    let busy: Bool
+    let arrived: Bool
+    @Environment(\.accessibilityReduceMotion) private var quiet
+
+    var body: some View {
+        let source = row.provider == .claude
+        HStack(alignment: .top, spacing: 6) {
+            endpoint(claude: source, capacity: offer?.remaining)
+                .opacity(arrived ? 0.5 : 1)
+            ZStack {
+                Capsule().fill(.secondary.opacity(0.24)).frame(height: 2)
+                Group {
+                    if arrived {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.right").foregroundStyle(.primary)
+                    }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .accessibilityIdentifier("task-continue")
-                .accessibilityHint("Confirms the original agent is stopped and no operations are running. Shares context and grants edits now.")
-                .disabled(!ready)
-            }.font(.footnote)
+                .font(.headline).frame(width: 34, height: 34).background(.regularMaterial, in: Circle())
+            }.frame(width: 76, height: 66).accessibilityHidden(true)
+            endpoint(claude: !source, capacity: offer?.alternate)
+                .scaleEffect(arrived && !quiet ? 1.08 : 1)
         }
+        .animation(quiet ? nil : .snappy(duration: 0.32), value: arrived)
+    }
+
+    private func endpoint(claude: Bool, capacity: Double?) -> some View {
+        let ink = claude ? Color(red: 1, green: 0.57, blue: 0.39) : Color(red: 0.37, green: 0.75, blue: 1)
+        let name = claude ? "Claude" : "Codex"
+        return VStack(spacing: 7) {
+            ZStack {
+                Circle().fill(ink.opacity(0.14)).padding(5)
+                if let capacity {
+                    Circle().stroke(ink.opacity(0.2), lineWidth: 3)
+                    Circle().trim(from: 0, to: capacity / 100)
+                        .stroke(ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                if claude {
+                    ForEach(0..<12, id: \.self) { i in
+                        Capsule().fill(ink).frame(width: 3.8, height: i.isMultiple(of: 3) ? 19 : 15)
+                            .offset(y: -8).rotationEffect(.degrees(Double(i) * 30 + 10))
+                    }
+                } else {
+                    Image(systemName: "terminal.fill").font(.system(size: 28)).foregroundStyle(ink)
+                }
+            }.frame(width: 66, height: 66).accessibilityHidden(true)
+            Text(name).font(.subheadline.weight(.semibold))
+            if let capacity {
+                Text("\(capacity.formatted())% left").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }.frame(minWidth: 82).accessibilityElement(children: .combine)
     }
 }
 

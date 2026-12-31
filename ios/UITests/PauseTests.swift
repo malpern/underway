@@ -397,7 +397,7 @@ extension PauseTests {
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
         // The underlying row enters the accessibility tree while the success sheet is still visible.
-        XCTAssertTrue(app.navigationBars["Handoff"].waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
         let moved = app.buttons["successor-row"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 8))
         XCTAssertTrue(moved.wait(for: \.isHittable, toEqual: true, timeout: 5))
