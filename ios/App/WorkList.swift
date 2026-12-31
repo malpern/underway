@@ -2,6 +2,8 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
+    @State private var destinationChat: ConversationInfo?
+    @State private var celebrating: UUID?
     @State private var showConversations = false
     private enum ReviewMode { case task, chat, draft }
     @State private var reviewMode = ReviewMode.task
@@ -186,6 +188,12 @@ struct WorkList: View {
                     .toolbar { Button("Done") { showConversations = false } }
             }
         }
+        .sheet(item: $destinationChat) { info in
+            NavigationStack {
+                Dialogue(model: model, initial: info)
+                    .toolbar { Button("Done") { destinationChat = nil } }
+            }
+        }
         .sheet(item: $handoff) { row in
             NavigationStack {
                 List {
@@ -213,6 +221,20 @@ struct WorkList: View {
                     }
                 }
                 .navigationTitle("Handoff")
+                .onChange(of: model.arrival) { _, id in
+                    if let id, model.isolatedReply?.id == id, model.successor(row) != nil {
+                        celebrating = id
+                    }
+                }
+                .sensoryFeedback(.success, trigger: celebrating) { _, next in next != nil }
+                .task(id: celebrating) {
+                    guard let id = celebrating, id == model.isolatedReply?.id else { return }
+                    try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? 3500 : 1400))
+                    guard !Task.isCancelled, handoff?.id == row.id, model.isolatedReply?.id == id,
+                          model.successor(row) != nil else { return }
+                    celebrating = nil
+                    handoff = nil
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if reviewMode == .task, model.isolatedPending == nil,
@@ -237,6 +259,8 @@ struct WorkList: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { handoff = nil } }
                 }
             }
+            .presentationDetents(model.isolatedPending?.action == "takeover" || celebrating != nil ? [.medium, .large] : [.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $permissions) { row in
             PermissionSheet(model: model, row: row)
@@ -311,15 +335,24 @@ struct WorkList: View {
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let summary = reply.result.taskSummary {
-            let changes = reply.result.changed ?? []
-            Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
-                if let info = reply.result.chatRef {
-                    NavigationLink("Open conversation") { Dialogue(model: model, initial: info) }
+            if celebrating == reply.id, let chat = model.successor(row) {
+                Section {
+                    Label("Continued in \(chat.agent)", systemImage: "checkmark.circle.fill")
+                        .font(.headline).foregroundStyle(.green)
+                        .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + chat.agent) }
+                    Text("Tests haven’t run.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Text(verbatim: summary).textSelection(.enabled)
-                ForEach(changes, id: \.self) { name in Text(verbatim: name) }
-                Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
-                Button("Review current work") { reviewTask(row) }
+            } else {
+                let changes = reply.result.changed ?? []
+                Section(reply.result.finished == true ? (changes.isEmpty ? "No changes" : "Changes applied") : "Task stopped") {
+                    if let info = reply.result.chatRef {
+                        NavigationLink("Open conversation") { Dialogue(model: model, initial: info) }
+                    }
+                    Text(verbatim: summary).textSelection(.enabled)
+                    ForEach(changes, id: \.self) { name in Text(verbatim: name) }
+                    Text("Tests haven’t run. Check the working tree before resuming the original conversation.")
+                    Button("Review current work") { reviewTask(row) }
+                }
             }
         } else if let reply = model.isolatedReply, reply.session == row.session,
                   let chat = reply.result.chat {
@@ -504,6 +537,7 @@ struct WorkList: View {
         selected = []
         includeFile = false
         model.presentCheckpoint(row)
+        celebrating = nil
         handoff = row
         if let pending = model.isolatedPending, pending.session == row.session, pending.action == "preview" {
             // Chat and draft previews share the wire format. Only the exact
@@ -519,7 +553,21 @@ struct WorkList: View {
         ForEach(items) { work in
             Group {
                 if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
-                else {
+                else if let chat = model.successor(work) {
+                    Button {
+                        destinationChat = chat
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(work.title).font(.headline)
+                                Text("\(chat.agent) · Follow-up chat").foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.frame(minHeight: 44).contentShape(.rect)
+                    }.buttonStyle(.plain).accessibilityIdentifier("successor-row")
+                } else {
                     HStack(spacing: 4) {
                         Row(work: work)
                             .contentShape(.rect)
@@ -552,6 +600,9 @@ struct WorkList: View {
                 }
             }
             .contextMenu {
+                if model.successor(work) != nil {
+                    Button("Original conversation", systemImage: "bubble.left") { model.open(work) }
+                }
                 if canPrepare(work) {
                     Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }
                 }
@@ -561,7 +612,7 @@ struct WorkList: View {
                     Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }.tint(.gray)
                 }
                 if work.provider != nil {
-                    Button("Permissions", systemImage: "shield") {
+                    Button(model.successor(work) == nil ? "Permissions" : "Original permissions", systemImage: "shield") {
                         model.checkMode(work)
                         permissions = work
                     }.tint(.blue)
@@ -804,87 +855,89 @@ private struct TaskConsent: View {
     let files: [String]
     let refresh: () -> Void
     @State private var expired = false
-    @State private var selected = Set<Int>()
+    @State private var selection: Set<Int>?
     @State private var excluded = Set<Int>()
-    @State private var stopped = false
-
     @State private var saveChat = true
 
+    private var items: [String] { reply.result.excerpts ?? [] }
+    private var selected: Set<Int> {
+        if let selection { return selection }
+        guard let index = items.lastIndex(where: { $0.hasPrefix("Request\n") }) else { return [] }
+        return [index]
+    }
     private var ready: Bool {
-        !expired && stopped && model.canApply(reply) && excluded.count < files.count &&
-        (reply.result.excerpts ?? []).enumerated().contains { selected.contains($0.offset) && $0.element.hasPrefix("Request\n") }
+        !expired && model.canApply(reply) && excluded.count < files.count &&
+        selected.contains { items[$0].hasPrefix("Request\n") }
     }
 
     var body: some View {
         let result = reply.result
-        let items = result.excerpts ?? []
-        Section("Review task") {
-            VStack(alignment: .leading, spacing: 4) {
+        Section {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: [result.project, result.branch].compactMap { $0 }.joined(separator: " · ")).font(.headline)
                 Text(verbatim: [result.source, result.destination].compactMap { $0 }.joined(separator: " → "))
-                    .font(.subheadline)
-                Text("Personal work only. Exclude sensitive text and files. \(destination) can edit included files and add source files in their folders without asking again.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            NavigationLink("Review files (\(files.count - excluded.count) included)") {
+            NavigationLink {
                 List(files.indices, id: \.self) { index in
                     Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
                         if on { excluded.remove(index) } else { excluded.insert(index) }
                     }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
                 }.navigationTitle("Included files")
+            } label: {
+                Label("Edit access · \(files.count - excluded.count) files", systemImage: "folder")
             }.accessibilityIdentifier("task-files")
-        }
-        Section("Share at least one request") {
-            ForEach(items.indices, id: \.self) { index in
-                Toggle(isOn: Binding { selected.contains(index) } set: { on in
-                    if on { selected.insert(index) } else { selected.remove(index) }
-                }) { Text(verbatim: items[index]).fixedSize(horizontal: false, vertical: true) }
-                    .accessibilityIdentifier("task-excerpt-\(index)")
+            NavigationLink {
+                List {
+                    Section("Share at least one request") {
+                        ForEach(items.indices, id: \.self) { index in
+                            Toggle(isOn: Binding { selected.contains(index) } set: { on in
+                                var next = selected
+                                if on { next.insert(index) } else { next.remove(index) }
+                                selection = next
+                            }) { Text(verbatim: items[index]) }.accessibilityIdentifier("task-excerpt-\(index)")
+                        }
+                    }
+                    if model.supportsContinuity { Toggle("Save a follow-up chat", isOn: $saveChat) }
+                    Text("Up to 64 changes in 12 steps or 10 minutes. No shell, tests or deployments.")
+                }.navigationTitle("Shared context")
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Shared context · \(selected.count)").font(.subheadline.weight(.medium))
+                    ForEach(selected.sorted(), id: \.self) { index in
+                        Text(verbatim: items[index]).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         Section {
-            if model.supportsContinuity {
-                Toggle(isOn: $saveChat) {
-                    Text("Save a follow-up chat")
-                    Text("Seven days on your Mac. Chat can’t edit files.")
-                }
-            }
-            Text("Up to 64 files, 12 steps, 10 minutes. No shell, tests or deployments. Extra usage may apply.")
-                .font(.footnote).foregroundStyle(.secondary)
             if let seconds = result.previewExpiresAt {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
-                    let elapsed = tick.date >= deadline
-                    Group {
-                        if elapsed {
-                            Text("Review expired. A fresh review includes all eligible files again. Recheck exclusions before sharing.")
-                        } else {
-                            Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
-                        }
-                    }.foregroundStyle(.secondary)
-                    .onChange(of: elapsed, initial: true) { _, value in
-                        if value { expired = true; stopped = false }
+                    if tick.date >= deadline {
+                        Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
+                            .onAppear { expired = true }
+                    } else {
+                        Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if expired {
-                    Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
+            }
+            if !model.canApply(reply) { Text("Reopen Handoff when the Mac is online and the task is idle.") }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Personal only · Share context, edit included files and add source in their folders. Paid usage may apply.")
+                if saveChat && model.supportsContinuity { Text("Follow-up chat · 7 days on Mac · No further edits") }
+                Text("I confirm the original agent is and will stay stopped. No other edits or operations are running.").fontWeight(.medium)
+                Button {
+                    if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
+                } label: {
+                    Text("Hand off to \(destination)").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
                 }
-            }
-            Toggle("The original agent is stopped and will stay stopped. No other edits or operations are running.", isOn: $stopped)
-                .accessibilityIdentifier("task-stopped").disabled(expired)
-            if !model.canApply(reply) { Text("Check the Mac connection and reopen Handoff when the task is idle.") }
-            Button {
-                if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
-            } label: {
-                Text("Hand off to \(destination)").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .accessibilityIdentifier("task-continue")
-            .accessibilityHint("Shares the selected text and allows edits immediately. Keep the original agent stopped.")
-            .disabled(!ready)
-        }.onChange(of: model.canApply(reply)) { _, allowed in
-            if !allowed { stopped = false }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("task-continue")
+                .accessibilityHint("Confirms the original agent is stopped and no operations are running. Shares context and grants edits now.")
+                .disabled(!ready)
+            }.font(.footnote)
         }
     }
 }

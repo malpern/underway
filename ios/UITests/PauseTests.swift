@@ -167,11 +167,9 @@ extension PauseTests {
         }
         toggle("task-file-2")
         app.navigationBars["Included files"].buttons["BackButton"].tap()
-        toggle("task-excerpt-0")
         let proceed = app.buttons["task-continue"]
         if !proceed.isHittable { app.swipeUp() }
-        XCTAssertFalse(proceed.isEnabled)
-        toggle("task-stopped")
+        XCTAssertFalse(app.switches["task-stopped"].exists)
         XCTAssertTrue(proceed.isEnabled)
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.lifetime = .keepAlways
@@ -389,46 +387,25 @@ extension PauseTests {
             XCTAssertTrue(refresh.waitForNonExistence(timeout: 4))
             app.swipeDown()
         }
-        func toggle(_ id: String) {
-            let control = app.switches[id].firstMatch
-            if !control.exists || !control.isHittable { app.swipeUp() }
-            XCTAssertTrue(control.waitForExistence(timeout: 5))
-            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        }
         let submit = app.buttons["task-continue"]
-        if reverse {
-            toggle("task-stopped")
-            XCTAssertFalse(submit.isEnabled)
-            toggle("task-stopped")
-            app.swipeDown()
-        }
-        toggle("task-excerpt-0")
-        if !submit.exists || !submit.isHittable { app.swipeUp() }
-        XCTAssertFalse(submit.isEnabled)
-        toggle("task-stopped")
+        XCTAssertFalse(app.switches["task-stopped"].exists)
+        XCTAssertFalse(app.switches["task-excerpt-0"].exists)
+        if !submit.isHittable { app.swipeUp() }
         XCTAssertTrue(submit.isEnabled)
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        if !app.staticTexts["Units.swift"].waitForExistence(timeout: 3) { app.swipeDown() }
-        XCTAssertTrue(app.staticTexts["Units.swift"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Checks.swift"].exists)
+        let moved = app.buttons["successor-row"].firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 8))
+        XCTAssertTrue(moved.label.contains(destination))
+        XCTAssertFalse(offer.exists)
         let receipt = XCTAttachment(screenshot: app.screenshot())
         receipt.lifetime = .keepAlways
         add(receipt)
-        app.buttons["Open conversation"].tap()
+        moved.tap()
         let title = destination + " · Units"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Fixed conversion and coverage."].waitForExistence(timeout: 5))
-        app.navigationBars[title].buttons.firstMatch.tap()
-        app.buttons["Done"].tap()
-        XCTAssertFalse(offer.exists)
-        app.buttons["Options"].tap()
-        app.buttons["Handoff conversations"].tap()
-        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         let field = app.descendants(matching: .any)["chat-note"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()

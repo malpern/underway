@@ -207,6 +207,9 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
+        for row in desk.work {
+            if let key = row.session, transfers[key] != nil, successor(row) == nil { transfers[key] = nil }
+        }
         if let pending = checkpoint, let reply = desk.checkpointReplies?.first(where: { $0.request == pending.id }),
            pending.id == reply.request, reply.session == pending.session,
            pending.server == desk.checkpointServer {
@@ -243,7 +246,7 @@ final class Model {
             item.isVisible(at: now) && item.block.map { !hiddenBlocks.contains($0) } != false
         }
         let grouped = visible.filter { $0.grouped(at: now) }.sorted { $0.updated > $1.updated }
-        let blocked = visible.filter { $0.groupedPause(at: now) }.sorted { $0.updated > $1.updated }
+        let blocked = visible.filter { $0.groupedPause(at: now) && successor($0) == nil }.sorted { $0.updated > $1.updated }
         if paused != blocked { paused = blocked }
         if completed != grouped { completed = grouped }
         if work != visible { work = visible }
@@ -361,6 +364,36 @@ final class Model {
     private(set) var isolatedReply: IsolatedReply?
     private(set) var isolatedMessage: String?
     private var recovered: [String: (Date, IsolatedReply)] = [:]
+    private struct Transfer {
+        let server: UUID
+        let sourceUpdated: Date
+        let chat: ConversationInfo
+    }
+    private var transfers: [String: Transfer] = [:]
+    private(set) var arrival: UUID?
+
+    func successor(_ row: Work) -> ConversationInfo? {
+        guard let key = row.session, let item = transfers[key],
+              item.server == desk?.checkpointServer, item.sourceUpdated == row.updated,
+              row.state == .working, row.isYourTurn == true, row.question == nil,
+              row.isCompacting != true, row.place == nil,
+              Date().timeIntervalSince1970 - item.chat.updated < 604800 else { return nil }
+        return item.chat
+    }
+
+    private func recordTransfer(_ reply: IsolatedReply, for request: IsolatedRequest) {
+        guard request.action == "takeover", request.conversation == true, reply.matches(request),
+              reply.result.finished == true, reply.result.problem == nil,
+              let chat = reply.result.chatRef, chat.id == request.ticket,
+              chat.session == request.session, chat.provider == (request.session.hasPrefix("claude:") ? "codex" : "claude"),
+              let row = work.first(where: { $0.session == request.session }),
+              row.updated.timeIntervalSince1970 <= request.issued,
+              desk?.checkpointServer == request.server else { return }
+        transfers[request.session] = Transfer(server: request.server, sourceUpdated: row.updated, chat: chat)
+        refresh()
+        if successor(row) != nil { arrival = reply.id }
+    }
+
     private var openSession: String?
     private var restoredTask = false
     private(set) var taskProgress: String?
@@ -430,6 +463,7 @@ final class Model {
         if reply.result.chat != nil || reply.result.finished == true, let token = pending?.window {
             suppressed[reply.session] = token
         }
+        if let pending, takeover { recordTransfer(reply, for: pending) }
         if takeover || reply.result.chat != nil || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
             isolatedReply = reply
