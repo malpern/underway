@@ -148,7 +148,7 @@ final class Model {
         do {
             let letters = try await cloud.news()
             for letter in letters { read(letter) }
-            if let desk, !letters.isEmpty {
+            if let desk, letters.contains(where: { $0.name == Letter.desk }) {
                 let active = Set(desk.work.flatMap(\.gallery).map(\.key))
                 for key in pictures.keys where key.hasPrefix("result-") && !active.contains(key) {
                     pictures[key] = nil
@@ -164,6 +164,19 @@ final class Model {
         #if DEBUG
         await CardWatch.draw(work)
         #endif
+    }
+
+    func recover(_ shot: Work.Screenshot) async {
+        for delay in [2, 5, 15] {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, pictures[shot.key] == nil,
+                  work.contains(where: { $0.gallery.contains(shot) }) else { return }
+            if let data = try? await cloud.screenshot(shot), !Task.isCancelled,
+               work.contains(where: { $0.gallery.contains(shot) }) {
+                pictures[shot.key] = UIImage(data: data)
+                return
+            }
+        }
     }
 
     private var hasDesk = false

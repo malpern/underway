@@ -402,3 +402,27 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     let next = try d.store.find("Demo")
     #expect(!String(decoding: try JSONEncoder().encode(next), as: UTF8.self).contains("After"))
 }
+
+@Test(arguments: [true, false])
+func hiddenReportsLoseExpiredScreenshots(retired: Bool) throws {
+    let d = Desk()
+    let row = try d.store.start("Demo", session: "one")
+    let image = d.folder.appending(path: "preview.png")
+    let data = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+    try data.write(to: image)
+    var other = d.store
+    other.reportingSession = "two"
+    #expect(throws: Store.Problem.self) { try other.attach(row.title, picture: image, caption: nil) }
+    if !retired { try d.store.finish(row.title, line: "Paused", stuck: true) }
+    try d.store.attach(row.title, picture: image, caption: "Details")
+    let attached = try d.store.find(row.title)
+    let file = d.store.imageFile(try #require(attached.gallery.first))
+    if retired { try d.store.retire(attached) }
+    d.pass(86399)
+    try d.store.pruneCompleted()
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    d.pass(1)
+    try d.store.pruneCompleted()
+    #expect(try d.store.find(row.title).gallery.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+}

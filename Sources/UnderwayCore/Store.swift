@@ -54,8 +54,18 @@ public struct Store: Sendable {
     /// Only the island cleans up. Listing work from the command line stays read-only.
     public func pruneCompleted() throws {
         let time = now()
-        let expired = reports().filter { $0.isSuccess && time.timeIntervalSince($0.updated) >= 86400 }
-        if !expired.isEmpty { try clear(seen: expired) }
+        let expired = reports().filter { !$0.isVisible(at: time) && time.timeIntervalSince($0.updated) >= 86400 }
+        let completed = expired.filter(\.isSuccess)
+        if !completed.isEmpty { try clear(seen: completed) }
+        // Hidden reports can resume. Keep their clocks but expire the pictures.
+        for report in expired where !report.isSuccess && !report.gallery.isEmpty {
+            try locked {
+                guard var current = try? read(file(report.id)), current == report else { return }
+                current.screenshots = nil
+                _ = try write(current)
+                discardGallery(report)
+            }
+        }
     }
 
     public func find(_ name: String) throws -> Work {

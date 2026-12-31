@@ -5,6 +5,9 @@ import UnderwayCore
 
 struct ResultGallery: View {
     let shots: [Work.Screenshot]
+    #if os(iOS)
+    let recover: (Work.Screenshot) async -> Void
+    #endif
     let image: (Work.Screenshot) -> Image?
     @State private var selected: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,6 +90,7 @@ struct ResultGallery: View {
         } else {
             #if os(iOS)
             ContentUnavailableView("Waiting for screenshot", systemImage: "icloud", description: Text("The image hasn’t reached this iPhone yet."))
+                .task(id: shot.id) { await recover(shot) }
             #else
             ContentUnavailableView("Screenshot unavailable", systemImage: "photo")
             #endif
@@ -139,7 +143,7 @@ private struct MacGallery: View {
     let item: Work
     let board: Board
     var body: some View {
-        let shots = board.work.first { $0.id == item.id && $0.started == item.started }?.gallery ?? []
+        let shots = item.currentGallery(in: board.work)
         ResultGallery(shots: shots) { shot in
             NSImage(contentsOf: board.resultFile(shot)).map { Image(nsImage: $0) }
         }
