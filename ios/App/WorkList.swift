@@ -2,9 +2,6 @@ import SwiftUI
 
 struct WorkList: View {
     let model: Model
-    @State private var destinationChat: ConversationInfo?
-    @State private var celebrating: UUID?
-    @State private var previousScope: ReviewedScope?
     @State private var showConversations = false
     private enum ReviewMode { case task, chat, draft }
     @State private var reviewMode = ReviewMode.task
@@ -12,6 +9,9 @@ struct WorkList: View {
     @State private var moreOptions = false
     @State private var includeFile = false
     @State private var selected: Set<Int> = []
+    @State private var celebrating: UUID?
+    @State private var openedReceipt: UUID?
+    @State private var previousScope: ReviewedScope?
     @State private var handoff: Work?
     @State private var result: Work?
     @State private var permissions: Work?
@@ -62,7 +62,12 @@ struct WorkList: View {
                                         ForEach(offered) { item in
                                             if let offer = model.capacity(item, at: tick.date) {
                                                 Button { showHandoff(item) } label: {
-                                                    OfferRow(item: item, offer: offer)
+                                                    VStack(alignment: .leading, spacing: 4) {
+                                                        Label("Handoff available", systemImage: "arrow.left.arrow.right")
+                                                            .font(.subheadline.weight(.semibold)).foregroundStyle(Tint.amber)
+                                                        Text(verbatim: item.title).font(.headline).foregroundStyle(.primary)
+                                                        CapacityLine(row: item, offer: offer)
+                                                    }
                                                 }.buttonStyle(.plain).accessibilityIdentifier("capacity-offer")
                                             }
                                         }
@@ -185,12 +190,6 @@ struct WorkList: View {
                     .toolbar { Button("Done") { showConversations = false } }
             }
         }
-        .sheet(item: $destinationChat) { info in
-            NavigationStack {
-                Dialogue(model: model, initial: info)
-                    .toolbar { Button("Done") { destinationChat = nil } }
-            }
-        }
         .sheet(item: $handoff) { row in
             NavigationStack {
                 Group {
@@ -199,16 +198,16 @@ struct WorkList: View {
                 }
                 .navigationTitle(compact(row) ? row.title : "Handoff")
                 .onChange(of: model.arrival) { _, id in
-                    if let id, model.isolatedReply?.id == id, model.successor(row) != nil {
+                    if let id, model.isolatedReply?.id == id, model.isolatedReply?.session == row.session {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { celebrating = id }
                     }
                 }
                 .sensoryFeedback(.success, trigger: celebrating) { _, next in next != nil }
                 .task(id: celebrating) {
                     guard let id = celebrating, id == model.isolatedReply?.id else { return }
-                    try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? 3500 : 1400))
-                    guard !Task.isCancelled, handoff?.id == row.id, model.isolatedReply?.id == id,
-                          model.successor(row) != nil else { return }
+                    try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? 5000 : 2200))
+                    guard !Task.isCancelled, openedReceipt != id, handoff?.id == row.id, model.isolatedReply?.id == id,
+                          model.isolatedReply?.session == row.session else { return }
                     handoff = nil
                 }
                 .navigationBarTitleDisplayMode(.inline)
@@ -291,14 +290,14 @@ struct WorkList: View {
             return pending.session == row.session && pending.taskMode == true
         }
         guard let reply = model.isolatedReply, reply.session == row.session else { return false }
-        return reply.result.taskFiles != nil || (celebrating == reply.id && model.successor(row) != nil)
+        return reply.result.taskFiles != nil || (celebrating == reply.id && model.isolatedReply?.session == row.session)
     }
 
     private func transfer(_ row: Work) -> some View {
         let destination = row.provider == .claude ? "Codex" : "Claude"
         let pending = model.isolatedPending
         let reply = model.isolatedReply
-        let arrived = reply != nil && model.arrival == reply?.id && model.successor(row) != nil
+        let arrived = reply != nil && model.arrival == reply?.id && model.isolatedReply?.session == row.session
         return ScrollView {
             VStack(spacing: 16) {
                 TransferRoute(row: row, offer: model.capacity(row, at: Date()), busy: pending != nil, arrived: arrived)
@@ -307,6 +306,11 @@ struct WorkList: View {
                         .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + destination) }
                     Text(reply?.result.changed?.isEmpty == true ? "No changes · Tests haven’t run" : "Tests haven’t run")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let chat = reply?.result.chatRef {
+                        NavigationLink("Open conversation") {
+                            Dialogue(model: model, initial: chat).onAppear { openedReceipt = celebrating }
+                        }
+                    }
                 } else if let pending {
                     HandoffStatus(model: model, message: pending.action == "preview" ? "Preparing on Mac…" :
                         (model.taskProgress ?? "Waiting for Mac…"), showSpinner: false)
@@ -609,21 +613,7 @@ struct WorkList: View {
         ForEach(items) { work in
             VStack(alignment: .leading, spacing: 0) {
                 if work.state == .needsYou, let question = work.question { Ask(model: model, work: work, question: question) }
-                else if let chat = model.successor(work) {
-                    Button {
-                        destinationChat = chat
-                    } label: {
-                        HStack(spacing: 12) {
-                            ProviderMark(claude: chat.provider == "claude", capacity: nil, size: 42)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(work.title).font(.headline)
-                                Text("\(chat.agent) · Follow-up chat").foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.frame(minHeight: 44).contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityIdentifier("successor-row")
-                } else {
+                else {
                     HStack(spacing: 4) {
                         Row(work: work)
                             .contentShape(.rect)
@@ -668,9 +658,6 @@ struct WorkList: View {
                 }
             }
             .contextMenu {
-                if model.successor(work) != nil {
-                    Button("Original conversation", systemImage: "bubble.left") { model.open(work) }
-                }
                 if canPrepare(work) {
                     Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }
                 }
@@ -680,7 +667,7 @@ struct WorkList: View {
                     Button("Handoff", systemImage: "arrow.left.arrow.right") { showHandoff(work) }.tint(.gray)
                 }
                 if work.provider != nil {
-                    Button(model.successor(work) == nil ? "Permissions" : "Original permissions", systemImage: "shield") {
+                    Button("Permissions", systemImage: "shield") {
                         model.checkMode(work)
                         permissions = work
                     }.tint(.blue)
@@ -1066,30 +1053,6 @@ private struct ProviderMark: View {
 }
 
 /// Capacity rings show measured allowance. No animation implies an estimated percent complete.
-private struct OfferRow: View {
-    let item: Work
-    let offer: CapacityOffer
-
-    var body: some View {
-        let claude = item.provider == .claude
-        HStack(spacing: 12) {
-            ProviderMark(claude: claude, capacity: offer.remaining, size: 42)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: item.title).font(.headline)
-                Text("Handoff available").font(.subheadline.weight(.semibold)).foregroundStyle(Tint.amber)
-                Text("\(offer.remaining.formatted())% → \(claude ? "Codex" : "Claude") \(offer.alternate.formatted())%")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                if let reset = offer.reset {
-                    Text("Resets in \(Date(timeIntervalSince1970: reset), style: .relative)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
-        }.contentShape(.rect)
-    }
-}
-
 private struct TransferRoute: View {
     let row: Work
     let offer: CapacityOffer?
@@ -1242,7 +1205,7 @@ private struct Dialogue: View {
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)
             }
         }
-        .navigationTitle(initial.agent + " · " + (chat?.info.project ?? initial.project)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(initial.agent + " · " + initial.project).navigationBarTitleDisplayMode(.inline)
         .onAppear { if chat == nil { model.conversations(initial) } }
     }
 }

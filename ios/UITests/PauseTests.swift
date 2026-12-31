@@ -431,17 +431,17 @@ extension PauseTests {
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        // The underlying row enters the accessibility tree while the success sheet is still visible.
-        XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
-        let moved = app.buttons["successor-row"].firstMatch
-        XCTAssertTrue(moved.waitForExistence(timeout: 8))
-        XCTAssertTrue(moved.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertTrue(moved.label.contains(destination))
-        XCTAssertFalse(offer.exists)
+        XCTAssertTrue(app.staticTexts["Continued in " + destination].waitForExistence(timeout: 4))
         let receipt = XCTAttachment(screenshot: app.screenshot())
         receipt.lifetime = .keepAlways
         add(receipt)
-        moved.tap()
+        XCTAssertTrue(app.navigationBars["Unit conversion"].waitForNonExistence(timeout: 8))
+        XCTAssertFalse(offer.exists)
+        app.buttons["Options"].tap()
+        app.buttons["Handoff conversations"].tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Units")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
         let title = destination + " · Units"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Fixed conversion and coverage."].waitForExistence(timeout: 5))

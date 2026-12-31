@@ -110,7 +110,7 @@ The original 45-second request deadline still applies.
 
 For eligible desktop conversations, choose the registered personal project if asked. Check both
 accounts and the branch. Review the included filenames and exclude anything
-sensitive. The last shareable request is selected. Open **Shared context** to adjust it. Stop the original agent and check for
+sensitive. The last shareable request is selected. Open **Context** to adjust it. Stop the original agent and check for
 unsaved changes, other writers and pending operations. Keep them stopped.
 Tap **Hand off to Codex** or **Hand off to Claude** once. This confirms the original is stopped and grants edits immediately.
 
@@ -120,8 +120,8 @@ for up to 12 steps, ten minutes and 64 changed files. Extra usage may apply.
 It cannot run commands, tests or deployments. The original conversation
 remains available. Before applying changes, the agent reviews the working copies against the
 requests and can finish missed work. A successful transfer with a saved chat
-closes the sheet. Tap the task to follow up, or hold it for the original.
-Follow-ups cannot edit files. To skip saving a chat, open **Shared context**.
+closes the sheet. Find the result in **Handoff conversations**. The original task stays in its usual place.
+Follow-ups cannot edit files. To skip saving a chat, open **Context**.
 **Stop handoff** asks the Mac to stop at the next safe check. Wait for
 confirmation. Already applied changes remain. Check the checkout after any
 interruption and run tests before resuming.

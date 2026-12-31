@@ -119,15 +119,6 @@ final class Model {
         #endif
         if !restoredTask {
             restoredTask = true
-            if let data = UserDefaults.standard.data(forKey: "handoff.links"),
-               let links = try? JSONDecoder().decode([String: Transfer].self, from: data) {
-                transfers = links.filter { $0.value.expires > Date() }
-                saveLinks()
-            }
-            if let data = UserDefaults.standard.data(forKey: "handoff.source"),
-               let source = try? JSONDecoder().decode(SourceStamp.self, from: data) {
-                sourceStamp = source
-            }
             if let data = UserDefaults.standard.data(forKey: "isolated.request"),
                let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: data),
                prior.action == "takeover", (-5..<690).contains(Date().timeIntervalSince1970 - prior.issued),
@@ -228,7 +219,6 @@ final class Model {
                 // Restore recent drafts on relaunch, never a preview or authorization.
                 if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
                     recovered[reply.session] = (stamp, reply)
-                    recordTransfer(reply, for: prior)
                 }
             }
         } else if letter.name == Letter.desk, let desk = letter.read(Desk.self) {
@@ -263,21 +253,6 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
-        if let receipt = isolatedReply, receipt.result.finished == true, let chat = receipt.result.chatRef,
-           let row = desk.work.first(where: { $0.session == receipt.session }),
-           successor(row)?.id == chat.id, sourceStamp?.request == receipt.id {
-            arrival = receipt.id
-        }
-        let obsolete = desk.work.compactMap { row -> String? in
-            guard let key = row.session, let link = transfers[key],
-                  link.server == desk.checkpointServer, row.updated >= link.sourceUpdated,
-                  successor(row) == nil else { return nil }
-            return key
-        }
-        if !obsolete.isEmpty {
-            for key in obsolete { transfers[key] = nil }
-            saveLinks()
-        }
         if let pending = checkpoint, let reply = desk.checkpointReplies?.first(where: { $0.request == pending.id }),
            pending.id == reply.request, reply.session == pending.session,
            pending.server == desk.checkpointServer {
@@ -314,7 +289,7 @@ final class Model {
             item.isVisible(at: now) && item.block.map { !hiddenBlocks.contains($0) } != false
         }
         let grouped = visible.filter { $0.grouped(at: now) }.sorted { $0.updated > $1.updated }
-        let blocked = visible.filter { $0.groupedPause(at: now) && successor($0) == nil }.sorted { $0.updated > $1.updated }
+        let blocked = visible.filter { $0.groupedPause(at: now) }.sorted { $0.updated > $1.updated }
         if paused != blocked { paused = blocked }
         if completed != grouped { completed = grouped }
         if work != visible { work = visible }
@@ -432,57 +407,6 @@ final class Model {
     private(set) var isolatedReply: IsolatedReply?
     private(set) var isolatedMessage: String?
     private var recovered: [String: (Date, IsolatedReply)] = [:]
-    private struct SourceStamp: Codable {
-        let request: UUID
-        let updated: Date
-    }
-    private var sourceStamp: SourceStamp?
-    private struct Transfer: Codable {
-        let server: UUID
-        let sourceUpdated: Date
-        let chatID, revision: UUID
-        let updated: TimeInterval
-        var expires: Date { Date(timeIntervalSince1970: updated + 604800) }
-    }
-    private var transfers: [String: Transfer] = [:]
-    private(set) var arrival: UUID?
-
-    private func saveLinks() {
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" { return }
-        #endif
-        UserDefaults.standard.set(try? JSONEncoder().encode(transfers), forKey: "handoff.links")
-    }
-
-    func successor(_ row: Work) -> ConversationInfo? {
-        guard let key = row.session, let item = transfers[key],
-              item.server == desk?.checkpointServer, item.sourceUpdated == row.updated,
-              row.state == .working, row.isYourTurn == true, row.question == nil,
-              row.isCompacting != true, row.place == nil,
-              item.expires > Date() else { return nil }
-        // Persist opaque references only. Load the project and account from the Mac on open.
-        return ConversationInfo(id: item.chatID, revision: item.revision,
-            provider: key.hasPrefix("claude:") ? "codex" : "claude", project: row.title,
-            destination: "", session: key, updated: item.updated)
-    }
-
-    private func recordTransfer(_ reply: IsolatedReply, for request: IsolatedRequest) {
-        guard request.action == "takeover", request.conversation == true, reply.matches(request),
-              reply.result.finished == true, reply.result.problem == nil,
-              let chat = reply.result.chatRef, chat.id == request.ticket,
-              chat.session == request.session, chat.provider == (request.session.hasPrefix("claude:") ? "codex" : "claude"),
-              let stamp = sourceStamp, stamp.request == request.id,
-              stamp.updated.timeIntervalSince1970 <= request.issued,
-              (-60..<604800).contains(Date().timeIntervalSince1970 - chat.updated) else { return }
-        transfers[request.session] = Transfer(server: request.server, sourceUpdated: stamp.updated,
-                                              chatID: chat.id, revision: chat.revision, updated: chat.updated)
-        saveLinks()
-        refresh()
-        if let row = work.first(where: { $0.session == request.session }), successor(row) != nil {
-            arrival = reply.id
-        }
-    }
-
     private var openSession: String?
     private var restoredTask = false
     private(set) var taskProgress: String?
@@ -528,6 +452,8 @@ final class Model {
     var supportsTask: Bool { desk?.taskHandoff == true }
     var supportsIsolation: Bool { desk?.isolatedReview == true }
 
+    private(set) var arrival: UUID?
+
     private func accept(_ reply: IsolatedReply) {
         let pending = isolatedPending
         let takeover = pending?.action == "takeover"
@@ -552,7 +478,12 @@ final class Model {
         if reply.result.chat != nil || reply.result.finished == true, let token = pending?.window {
             suppressed[reply.session] = token
         }
-        if let pending, takeover { recordTransfer(reply, for: pending) }
+        if let request = pending, takeover, request.conversation == true, reply.matches(request),
+           reply.result.finished == true, reply.result.problem == nil,
+           let chat = reply.result.chatRef, chat.id == request.ticket, chat.session == request.session,
+           chat.provider == (request.session.hasPrefix("claude:") ? "codex" : "claude") {
+            arrival = reply.id
+        }
         if takeover || reply.result.chat != nil || reply.result.answer != nil || reply.result.applied != nil || reply.result.taskSummary != nil { recovered[reply.session] = (Date(), reply) }
         if reply.session == openSession {
             isolatedReply = reply
@@ -587,8 +518,6 @@ final class Model {
             isolatedMessage = "This task changed. Reopen Handoff."
             return
         }
-        guard let source = work.first(where: { $0.session == request.session }) else { return }
-        sourceStamp = SourceStamp(request: request.id, updated: source.updated)
         request.conversation = supportsContinuity && conversation ? true : nil
         request.window = desk?.lowCapacity?[request.session]?.token
         recovered[reply.session] = nil
@@ -739,9 +668,6 @@ final class Model {
         }
         #endif
         if ["continue","apply","takeover"].contains(request.action) {
-            if request.action == "takeover" {
-                UserDefaults.standard.set(try? JSONEncoder().encode(sourceStamp), forKey: "handoff.source")
-            }
             UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: "isolated.request")
         }
         Task {
