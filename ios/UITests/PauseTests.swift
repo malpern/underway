@@ -361,6 +361,7 @@ extension PauseTests {
             app.launchEnvironment[key] = "1"
         }
         if expired { app.launchEnvironment["EXPIRED_PREVIEW"] = "1" }
+        if reverse { app.launchEnvironment["EARLY_RECEIPT"] = "1" }
         if reverse { app.launchEnvironment["REVERSE_PREVIEW"] = "1" }
         app.launch()
         defer { app.terminate() }
@@ -395,6 +396,7 @@ extension PauseTests {
         XCTAssertEqual(submit.label, "Hand off to \(destination)")
         submit.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        if reverse { app.buttons["Done"].tap() }
         let moved = app.buttons["successor-row"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 8))
         XCTAssertTrue(moved.label.contains(destination))

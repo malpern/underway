@@ -4,6 +4,7 @@ struct WorkList: View {
     let model: Model
     @State private var destinationChat: ConversationInfo?
     @State private var celebrating: UUID?
+    @State private var previousScope: ReviewedScope?
     @State private var showConversations = false
     private enum ReviewMode { case task, chat, draft }
     @State private var reviewMode = ReviewMode.task
@@ -200,14 +201,24 @@ struct WorkList: View {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.title).font(.headline)
-                            Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
-                                .font(.subheadline).foregroundStyle(.secondary)
                             if let offer = model.capacity(row, at: Date()), model.isolatedReply?.result.taskSummary == nil,
                                model.isolatedReply?.result.chat == nil {
-                                CapacityLine(row: row, offer: offer)
+                                if reviewMode == .task && model.supportsTask {
+                                    let from = row.provider == .claude ? "Claude" : "Codex"
+                                    let to = row.provider == .claude ? "Codex" : "Claude"
+                                    Text("\(from) \(offer.remaining.formatted())% → \(to) \(offer.alternate.formatted())%")
+                                        .foregroundStyle(.secondary).font(.subheadline)
+                                } else {
+                                    Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                    CapacityLine(row: row, offer: offer)
+                                }
                                 if offer.remaining <= 2 {
                                     Text("Save progress and stop safely before handing off edits.").font(.footnote)
                                 }
+                            } else {
+                                Text(row.provider == .claude ? "Claude → Codex" : "Codex → Claude")
+                                    .font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -220,6 +231,7 @@ struct WorkList: View {
                         recoverySection(row)
                     }
                 }
+                .listSectionSpacing(12)
                 .navigationTitle("Handoff")
                 .onChange(of: model.arrival) { _, id in
                     if let id, model.isolatedReply?.id == id, model.successor(row) != nil {
@@ -340,7 +352,7 @@ struct WorkList: View {
                     Label("Continued in \(chat.agent)", systemImage: "checkmark.circle.fill")
                         .font(.headline).foregroundStyle(.green)
                         .onAppear { UIAccessibility.post(notification: .announcement, argument: "Continued in " + chat.agent) }
-                    Text("Tests haven’t run.").font(.footnote).foregroundStyle(.secondary)
+                    Text(reply.result.changed?.isEmpty == true ? "No changes · Tests haven’t run." : "Tests haven’t run.").font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 let changes = reply.result.changed ?? []
@@ -363,7 +375,8 @@ struct WorkList: View {
             }
         } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
                   let files = reply.result.taskFiles {
-            TaskConsent(model: model, reply: reply, destination: destination, files: files) {
+            TaskConsent(model: model, reply: reply, destination: destination, files: files, previous: previousScope) { scope in
+                previousScope = scope
                 model.isolated(row, includeFile: true, projectKey: reply.result.projectKey, taskMode: true)
             }.id(reply.id)
         } else if reviewMode == .task, let reply = model.isolatedReply, reply.session == row.session,
@@ -538,6 +551,7 @@ struct WorkList: View {
         includeFile = false
         model.presentCheckpoint(row)
         celebrating = nil
+        previousScope = nil
         handoff = row
         if let pending = model.isolatedPending, pending.session == row.session, pending.action == "preview" {
             // Chat and draft previews share the wire format. Only the exact
@@ -650,6 +664,7 @@ private struct HandoffStatus: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if model.isolatedPending != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
             Text(verbatim: message)
             if let work = model.pendingEstimate {
                 Spacer(minLength: 0)
@@ -848,20 +863,34 @@ private struct ConfirmEdit: View {
     }
 }
 
+private struct ReviewedScope {
+    let files: Set<String>
+    let excerpts: Set<String>
+    let saveChat: Bool
+}
+
 private struct TaskConsent: View {
     let model: Model
     let reply: IsolatedReply
     let destination: String
     let files: [String]
-    let refresh: () -> Void
+    let previous: ReviewedScope?
+    let refresh: (ReviewedScope) -> Void
     @State private var expired = false
     @State private var selection: Set<Int>?
-    @State private var excluded = Set<Int>()
-    @State private var saveChat = true
+    @State private var exclusions: Set<Int>?
+    @State private var saveChoice: Bool?
+    private var saveChat: Bool { saveChoice ?? previous?.saveChat ?? true }
+    private var excluded: Set<Int> {
+        if let exclusions { return exclusions }
+        guard let previous else { return [] }
+        return Set(files.indices.filter { !previous.files.contains(files[$0]) })
+    }
 
     private var items: [String] { reply.result.excerpts ?? [] }
     private var selected: Set<Int> {
         if let selection { return selection }
+        if let previous { return Set(items.indices.filter { previous.excerpts.contains(items[$0]) }) }
         guard let index = items.lastIndex(where: { $0.hasPrefix("Request\n") }) else { return [] }
         return [index]
     }
@@ -881,7 +910,9 @@ private struct TaskConsent: View {
             NavigationLink {
                 List(files.indices, id: \.self) { index in
                     Toggle(isOn: Binding { !excluded.contains(index) } set: { on in
-                        if on { excluded.remove(index) } else { excluded.insert(index) }
+                        var next = excluded
+                        if on { next.remove(index) } else { next.insert(index) }
+                        exclusions = next
                     }) { Text(verbatim: files[index]) }.accessibilityIdentifier("task-file-\(index)")
                 }.navigationTitle("Included files")
             } label: {
@@ -898,14 +929,14 @@ private struct TaskConsent: View {
                             }) { Text(verbatim: items[index]) }.accessibilityIdentifier("task-excerpt-\(index)")
                         }
                     }
-                    if model.supportsContinuity { Toggle("Save a follow-up chat", isOn: $saveChat) }
+                    if model.supportsContinuity { Toggle("Save a follow-up chat", isOn: Binding { saveChat } set: { saveChoice = $0 }) }
                     Text("Up to 64 changes in 12 steps or 10 minutes. No shell, tests or deployments.")
                 }.navigationTitle("Shared context")
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Shared context · \(selected.count)").font(.subheadline.weight(.medium))
+                    Text(selected.isEmpty ? "Choose a request" : "Shared context · \(selected.count)").font(.subheadline.weight(.medium))
                     ForEach(selected.sorted(), id: \.self) { index in
-                        Text(verbatim: items[index]).font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: items[index].hasPrefix("Request\n") ? String(items[index].dropFirst(8)) : items[index]).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -915,7 +946,10 @@ private struct TaskConsent: View {
                 let deadline = Date(timeIntervalSince1970: seconds)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
                     if tick.date >= deadline {
-                        Button("Review again", action: refresh).accessibilityIdentifier("task-refresh")
+                        Button("Review again") {
+                            refresh(ReviewedScope(files: Set(files.indices.filter { !excluded.contains($0) }.map { files[$0] }),
+                                                  excerpts: Set(selected.map { items[$0] }), saveChat: saveChat))
+                        }.accessibilityIdentifier("task-refresh")
                             .onAppear { expired = true }
                     } else {
                         Text("Review expires in \(deadline, style: .timer)").monospacedDigit()
@@ -925,9 +959,9 @@ private struct TaskConsent: View {
             }
             if !model.canApply(reply) { Text("Reopen Handoff when the Mac is online and the task is idle.") }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Personal only · Share context, edit included files and add source in their folders. Paid usage may apply.")
+                Text("Personal work only · Shares context and allows edits and new source files in included folders. Paid usage may apply.")
                 if saveChat && model.supportsContinuity { Text("Follow-up chat · 7 days on Mac · No further edits") }
-                Text("I confirm the original agent is and will stay stopped. No other edits or operations are running.").fontWeight(.medium)
+                Text("I confirm the original agent is stopped and will stay stopped. No other operations are running.").fontWeight(.medium)
                 Button {
                     if ready { model.handOver(reply, selected: selected, excluded: excluded, conversation: saveChat) }
                 } label: {
@@ -1051,7 +1085,7 @@ private struct Dialogue: View {
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)
             }
         }
-        .navigationTitle(initial.agent + " · " + initial.project).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(initial.agent + " · " + (chat?.info.project ?? initial.project)).navigationBarTitleDisplayMode(.inline)
         .onAppear { if chat == nil { model.conversations(initial) } }
     }
 }

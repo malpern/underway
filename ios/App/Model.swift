@@ -96,6 +96,15 @@ final class Model {
         #endif
         if !restoredTask {
             restoredTask = true
+            if let data = UserDefaults.standard.data(forKey: "handoff.links"),
+               let links = try? JSONDecoder().decode([String: Transfer].self, from: data) {
+                transfers = links.filter { $0.value.expires > Date() }
+                saveLinks()
+            }
+            if let data = UserDefaults.standard.data(forKey: "handoff.source"),
+               let source = try? JSONDecoder().decode(SourceStamp.self, from: data) {
+                sourceStamp = source
+            }
             if let data = UserDefaults.standard.data(forKey: "isolated.request"),
                let prior = try? JSONDecoder().decode(IsolatedRequest.self, from: data),
                prior.action == "takeover", (-5..<690).contains(Date().timeIntervalSince1970 - prior.issued),
@@ -176,6 +185,7 @@ final class Model {
                 // Restore recent drafts on relaunch, never a preview or authorization.
                 if recovered[reply.session].map({ $0.0 < stamp }) ?? true {
                     recovered[reply.session] = (stamp, reply)
+                    recordTransfer(reply, for: prior)
                 }
             }
         } else if letter.name == Letter.desk, let desk = letter.read(Desk.self) {
@@ -207,8 +217,15 @@ final class Model {
 
     func receive(_ desk: Desk) {
         self.desk = desk
-        for row in desk.work {
-            if let key = row.session, transfers[key] != nil, successor(row) == nil { transfers[key] = nil }
+        let obsolete = desk.work.compactMap { row -> String? in
+            guard let key = row.session, let link = transfers[key],
+                  link.server == desk.checkpointServer, row.updated >= link.sourceUpdated,
+                  successor(row) == nil else { return nil }
+            return key
+        }
+        if !obsolete.isEmpty {
+            for key in obsolete { transfers[key] = nil }
+            saveLinks()
         }
         if let pending = checkpoint, let reply = desk.checkpointReplies?.first(where: { $0.request == pending.id }),
            pending.id == reply.request, reply.session == pending.session,
@@ -364,21 +381,38 @@ final class Model {
     private(set) var isolatedReply: IsolatedReply?
     private(set) var isolatedMessage: String?
     private var recovered: [String: (Date, IsolatedReply)] = [:]
-    private struct Transfer {
+    private struct SourceStamp: Codable {
+        let request: UUID
+        let updated: Date
+    }
+    private var sourceStamp: SourceStamp?
+    private struct Transfer: Codable {
         let server: UUID
         let sourceUpdated: Date
-        let chat: ConversationInfo
+        let chatID, revision: UUID
+        let updated: TimeInterval
+        var expires: Date { Date(timeIntervalSince1970: updated + 604800) }
     }
     private var transfers: [String: Transfer] = [:]
     private(set) var arrival: UUID?
+
+    private func saveLinks() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["UNDERWAY_PAUSE_PREVIEW"] == "1" { return }
+        #endif
+        UserDefaults.standard.set(try? JSONEncoder().encode(transfers), forKey: "handoff.links")
+    }
 
     func successor(_ row: Work) -> ConversationInfo? {
         guard let key = row.session, let item = transfers[key],
               item.server == desk?.checkpointServer, item.sourceUpdated == row.updated,
               row.state == .working, row.isYourTurn == true, row.question == nil,
               row.isCompacting != true, row.place == nil,
-              Date().timeIntervalSince1970 - item.chat.updated < 604800 else { return nil }
-        return item.chat
+              item.expires > Date() else { return nil }
+        // Persist opaque references only. Load the project and account from the Mac on open.
+        return ConversationInfo(id: item.chatID, revision: item.revision,
+            provider: key.hasPrefix("claude:") ? "codex" : "claude", project: row.title,
+            destination: "", session: key, updated: item.updated)
     }
 
     private func recordTransfer(_ reply: IsolatedReply, for request: IsolatedRequest) {
@@ -386,12 +420,16 @@ final class Model {
               reply.result.finished == true, reply.result.problem == nil,
               let chat = reply.result.chatRef, chat.id == request.ticket,
               chat.session == request.session, chat.provider == (request.session.hasPrefix("claude:") ? "codex" : "claude"),
-              let row = work.first(where: { $0.session == request.session }),
-              row.updated.timeIntervalSince1970 <= request.issued,
-              desk?.checkpointServer == request.server else { return }
-        transfers[request.session] = Transfer(server: request.server, sourceUpdated: row.updated, chat: chat)
+              let stamp = sourceStamp, stamp.request == request.id,
+              stamp.updated.timeIntervalSince1970 <= request.issued,
+              (-60..<604800).contains(Date().timeIntervalSince1970 - chat.updated) else { return }
+        transfers[request.session] = Transfer(server: request.server, sourceUpdated: stamp.updated,
+                                              chatID: chat.id, revision: chat.revision, updated: chat.updated)
+        saveLinks()
         refresh()
-        if successor(row) != nil { arrival = reply.id }
+        if let row = work.first(where: { $0.session == request.session }), successor(row) != nil {
+            arrival = reply.id
+        }
     }
 
     private var openSession: String?
@@ -498,6 +536,8 @@ final class Model {
             isolatedMessage = "This task changed. Reopen Handoff."
             return
         }
+        guard let source = work.first(where: { $0.session == request.session }) else { return }
+        sourceStamp = SourceStamp(request: request.id, updated: source.updated)
         request.conversation = supportsContinuity && conversation ? true : nil
         request.window = desk?.lowCapacity?[request.session]?.token
         recovered[reply.session] = nil
@@ -572,7 +612,7 @@ final class Model {
                         session: request.session, updated: Date().timeIntervalSince1970)
                     switch request.action {
                     case "takeover":
-                        guard request.stopped == true, request.indices == [0], request.excluded == [],
+                        guard request.stopped == true, request.indices == [0], request.excluded == (expiredSample && ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1" ? [2] : []),
                               request.window == "test", request.editDigest != nil, sampleChats[id] == nil else { return }
                         let summary = "Fixed conversion and coverage."
                         result.taskSummary = summary
@@ -594,7 +634,14 @@ final class Model {
                     default: return
                     }
                 }
-                accept(IsolatedReply(request, result))
+                if request.action == "takeover", ProcessInfo.processInfo.environment["EARLY_RECEIPT"] == "1", let prior = desk {
+                    desk = nil
+                    work = []
+                    accept(IsolatedReply(request, result))
+                    receive(prior)
+                } else {
+                    accept(IsolatedReply(request, result))
+                }
                 return
             }
             let data: String
@@ -625,6 +672,9 @@ final class Model {
                 if request.taskMode == true && request.action == "preview" {
                     let expire = ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1" && !expiredSample
                     value.previewExpiresAt = Date().timeIntervalSince1970 + (expire ? -1 : 300)
+                    if ProcessInfo.processInfo.environment["EXPIRED_PREVIEW"] == "1", !expire {
+                        value.taskFiles?.append("Added.swift")
+                    }
                     expiredSample = true
                 }
                 if request.action == "preview", !request.includeFile,
@@ -638,6 +688,9 @@ final class Model {
         }
         #endif
         if ["continue","apply","takeover"].contains(request.action) {
+            if request.action == "takeover" {
+                UserDefaults.standard.set(try? JSONEncoder().encode(sourceStamp), forKey: "handoff.source")
+            }
             UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: "isolated.request")
         }
         Task {
