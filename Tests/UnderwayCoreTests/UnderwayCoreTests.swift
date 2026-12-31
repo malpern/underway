@@ -305,3 +305,68 @@ func mistakesAreRefusedAndChangeNothing(arguments: [String]) async throws {
     desk.pass(2_592_001)
     #expect(desk.store.handoffDurations() == nil)
 }
+
+@Test func timingTracksDeliveredResultsAnswersAndRecovery() async throws {
+    let d = Desk()
+    let c = d.command()
+    _ = await c.run(["start","Sample"])
+    d.pass(9)
+    _ = await c.run(["update","Sample","Built"])
+    #expect(await c.run(["timings"]).output.contains("No samples"))
+    d.pass(3)
+    #expect(await c.run(["visible","Sample"]).status == 0)
+    d.pass(3)
+    _ = await c.run(["visible","Sample"])
+    let q = try d.store.ask("Sample", "Choose", options: [.init("Yes", "Proceed")])
+    d.pass(5)
+    _ = await c.run(["update","Sample","Waiting"])
+    d.pass(2)
+    let id = try #require(q.question?.id)
+    _ = try d.store.answer("Sample", question: id, with: "Yes")
+    _ = try d.store.answer("Sample", question: id, with: "Yes")
+    _ = await c.run(["stuck","Sample","Offline"])
+    d.pass(29)
+    _ = await c.run(["update","Sample","Back"])
+    _ = await c.run(["done","Sample","Ready"])
+    let report = await c.run(["timings"]).output
+    for value in [12,7,29] { #expect(report.contains("\(value) sec · 1 sample")) }
+    d.pass(8 * 86400)
+    #expect(await c.run(["timings"]).output.contains("No samples"))
+}
+
+@Test func aMissingSessionIsNotARecovery() throws {
+    let d = Desk()
+    var paused = try d.store.start("Sample", steps: [], agent: nil, line: "")
+    paused.isYourTurn = true
+    paused.pauseReason = "usage"
+    try d.store.rememberPauses([paused])
+    try d.store.rememberPauses([])
+    try d.store.rememberPauses([paused])
+    d.pass(13)
+    var active = paused
+    active.isYourTurn = nil
+    active.updated = d.now
+    try d.store.rememberPauses([], observed: [active])
+    try d.store.rememberPauses([], observed: [active])
+    let rows = try d.store.taskTimings().rows
+    #expect(rows.last?.value == "13 sec · 1 sample")
+}
+
+@Test func askingForHelpDoesNotEndAnInterruptionOrPublishLocalTimes() throws {
+    let d = Desk()
+    try d.store.start("Sample")
+    try d.store.visible("Sample")
+    try d.store.finish("Sample", line: "Offline", stuck: true)
+    let work = try d.store.find("Sample")
+    let desk = UnderwayCore.Desk(key: "", work: [work], isHidden: false)
+    let wire = String(decoding: try JSONEncoder().encode(desk), as: UTF8.self)
+    #expect(!wire.contains("blockedSince"))
+    #expect(!wire.contains("firstVisible"))
+    d.pass(14)
+    let q = try d.store.ask("Sample", "Retry?", options: [.init("Yes", "Retry")])
+    #expect(try d.store.taskTimings().rows.last?.count == 0)
+    d.pass(12)
+    let id = try #require(q.question?.id)
+    _ = try d.store.answer("Sample", question: id, with: "Yes")
+    #expect(try d.store.taskTimings().rows.last?.median == 26)
+}

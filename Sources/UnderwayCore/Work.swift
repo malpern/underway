@@ -38,6 +38,8 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public var updated: Date
     public var estimatedFinish: Date?
     var interrupted: Bool?
+    var firstVisible: Date?
+    var blockedSince: Date?
     /// The conversation it belongs to, as Little Herd names it: `claude:…` or `codex:…`.
     public var session: String?
     /// The machine it runs on, when that isn't this Mac.

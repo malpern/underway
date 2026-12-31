@@ -59,6 +59,11 @@ final class Model {
                 sample.work.insert(build, at: 0)
                 reach = .fine
             }
+            sample.taskTimings = TaskTimings(rows: [
+                .init(label: "First visible result", count: 3, median: 120),
+                .init(label: "Waiting for you", count: 1, median: 27),
+                .init(label: "Recovery", count: 0, median: nil)
+            ])
             sample.inbox = Inbox()
             sample.supportsGroups = true
             if ProcessInfo.processInfo.environment["ISOLATED_PREVIEW"] == "1" {
@@ -191,6 +196,7 @@ final class Model {
         }
     }
 
+    var taskTimings: TaskTimings? { desk?.taskTimings }
     private var desk: Desk?
     private var pending: [Dismissal] = []
     private var hiddenBlocks: Set<Work.Block> = []

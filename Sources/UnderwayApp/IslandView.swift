@@ -112,6 +112,14 @@ private struct AppMenu: View {
         }
         // Read each time the menu opens: it can also be turned off in System Settings.
         Toggle("Open at Login", isOn: Binding(get: { Login.isOn }, set: { Login.set($0) }))
+        Menu("Task Timings") {
+            Text("Median · Last 7 days")
+            if let timings = board.timings {
+                ForEach(timings.rows, id: \.label) { row in
+                    Text(row.label + "    " + row.value)
+                }
+            } else { Text("Timings unavailable") }
+        }
         Button("About Underway") { About.show() }
         Button("Quit Underway") { NSApp.terminate(nil) }
     }

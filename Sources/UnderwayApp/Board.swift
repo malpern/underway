@@ -199,7 +199,10 @@ final class Board {
         reload()
     }
 
+    private(set) var timings: TaskTimings?
     func reload(quietRestore: Bool = false) {
+        let latest = try? store.taskTimings()
+        if latest != timings { timings = latest }
         if Date() >= nextCleanup {
             nextCleanup = Date() + 600
             do { try store.pruneCompleted() } catch { NSLog("Could not clear expired completions") }
@@ -284,7 +287,7 @@ final class Board {
         }
         let retained = seen.filter(\.isPaused).sorted { $0.id < $1.id }
         if retained != prior {
-            do { try store.rememberPauses(retained); paused = retained }
+            do { try store.rememberPauses(retained, observed: herd.work); paused = retained }
             catch { NSLog("Could not remember paused work") }
         } else { paused = prior }
         if isPartial != herd.isLost { isPartial = herd.isLost }

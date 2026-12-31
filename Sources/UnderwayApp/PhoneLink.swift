@@ -274,6 +274,7 @@ final class PhoneLink {
     /// Leaves the work where the phone's app can read it.
     private func share() async {
         var desk = Desk(key: seal.text, work: board.phoneWork, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        desk.taskTimings = try? store.taskTimings()
         desk.handoffDurations = store.handoffDurations()
         desk.inbox = board.inbox
         desk.supportsGroups = true
