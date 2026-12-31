@@ -80,7 +80,7 @@ final class PhoneLink {
 
     func start() {
         Task { [weak self, board] in
-            for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity) }) {
+            for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity, board.feedback.receipts) }) {
                 self?.send()
                 await self?.share()
                 // A burst of news is left once, not line by line.
@@ -175,6 +175,12 @@ final class PhoneLink {
                 if !pendingChanges.isEmpty {
                     try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
+                }
+                for letter in letters where letter.name.hasPrefix("feedback-") {
+                    if let packet = letter.read(Feedback.self), packet.name == letter.name, packet.valid,
+                       (-60...86400).contains(now.timeIntervalSince(packet.issued)),
+                       !board.feedback.accept(packet) { continue }
+                    consumed.append(letter.name)
                 }
                 for letter in letters where letter.name.hasPrefix("mode-") {
                     await permissions.handle(letter, local: board.localCodex)
@@ -276,6 +282,7 @@ final class PhoneLink {
     /// Leaves the work where the phone's app can read it.
     private func share() async {
         var desk = Desk(key: seal.text, work: board.phoneWork, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        desk.feedbackReceipts = board.feedback.receipts
         desk.taskTimings = try? store.taskTimings()
         desk.handoffDurations = store.handoffDurations()
         desk.inbox = board.inbox

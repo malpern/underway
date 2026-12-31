@@ -9,6 +9,7 @@ import Security
 public struct Desk: Codable, Equatable, Sendable {
     /// Opens the card, which reaches the phone another way.
     public var key: String
+    public var feedbackReceipts: [String: String]?
     public var work: [Work]
     /// Missing on Macs that only support dismissing blocked alerts.
     public var inbox: Inbox?

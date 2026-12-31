@@ -26,7 +26,7 @@ extension Store {
             }
             guard work.isVisible(at: now()) else { throw Problem("That task is no longer visible.") }
             if let latest = work.gallery.first, (try? Data(contentsOf: imageFile(latest))) == jpeg { return }
-            let shot = Work.Screenshot(id: UUID(), caption: label.isEmpty ? nil : label)
+            let shot = Work.Screenshot(id: UUID(), caption: label.isEmpty ? nil : label, origin: reportingSession == nil ? nil : origin)
             let file = imageFile(shot)
             try jpeg.write(to: file, options: .atomic)
             work.screenshots = [shot] + work.gallery

@@ -23,6 +23,19 @@ final class PauseTests: XCTestCase {
         button.tap()
         XCTAssertTrue(app.staticTexts["1 of 2"].waitForExistence(timeout: 5))
         capture("Gallery")
+        app.buttons["Feedback"].tap()
+        let canvas = app.images["Mark screenshot"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 4))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)).tap()
+        XCTAssertTrue(app.buttons["Clear mark"].exists)
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.22)).press(forDuration: 0.1,
+            thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.61, dy: 0.77)))
+        let note = app.textFields["Add a note"]
+        note.tap()
+        note.typeText("Move this label up a little.")
+        capture("Feedback")
+        app.buttons["Send to Claude"].tap()
+        XCTAssertTrue(app.staticTexts["Queued for agent"].waitForExistence(timeout: 4))
         app.buttons["Next screenshot"].tap()
         XCTAssertTrue(app.staticTexts["2 of 2"].waitForExistence(timeout: 4))
         app.buttons["Zoom in"].firstMatch.tap()

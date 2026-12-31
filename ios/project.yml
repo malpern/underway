@@ -15,11 +15,12 @@ targets:
   UnderwayPhone:
     type: application
     platform: iOS
-    sources: [App, Shared, { path: ../Sources/UnderwayApp/ResultGallery.swift }, { path: ../Sources/UnderwayCore/Permissions.swift }, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayCore/Health.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
+    sources: [App, Shared, { path: ../Sources/UnderwayCore/Feedback.swift }, { path: ../Sources/UnderwayApp/FeedbackEditor.swift }, { path: ../Sources/UnderwayApp/ResultGallery.swift }, { path: ../Sources/UnderwayCore/Permissions.swift }, { path: ../Sources/UnderwayCore/Dismissal.swift }, { path: ../Sources/UnderwayCore/Work.swift }, { path: ../Sources/UnderwayCore/Phone.swift }, { path: ../Sources/UnderwayCore/Cloud.swift }, { path: ../Sources/UnderwayCore/Health.swift }, { path: ../Sources/UnderwayApp/Look.swift }, { path: ../App/AppIcon.icon }]
     dependencies: [{ target: UnderwayCard }]
     info:
       path: App/Info.generated.plist
       properties:
+        NSMicrophoneUsageDescription: Record a voice note to send with your screenshot feedback.
         CFBundleDisplayName: Underway
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

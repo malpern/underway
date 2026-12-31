@@ -43,6 +43,7 @@ public struct Work: Codable, Equatable, Identifiable, Sendable {
     public struct Screenshot: Codable, Equatable, Identifiable, Sendable {
         public let id: UUID
         public let caption: String?
+        public var origin: String?
         public var key: String { "result-" + id.uuidString }
     }
     public var simulator: String?

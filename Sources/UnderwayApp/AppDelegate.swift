@@ -35,6 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
+        board.feedback.open(store.folder.appending(path: ".feedback"))
+        board.feedback.deliver = { await FeedbackDelivery.send($0, store: store) }
+        Task {
+            while !Task.isCancelled {
+                await board.feedback.flush()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
         herd = HerdLink(board: board)
         herd?.start()
         // The same as the menu's switch, for setting it from a script: open -a Underway --args --open-at-login

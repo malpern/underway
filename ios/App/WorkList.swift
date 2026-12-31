@@ -247,7 +247,7 @@ struct WorkList: View {
         .sheet(item: $result) { item in
             NavigationStack {
                 let current = item.currentGallery(in: model.work)
-                ResultGallery(shots: current, recover: model.recover) { shot in
+                ResultGallery(work: item, feedback: model.canSendFeedback ? model.feedback : nil, shots: current, recover: model.recover) { shot in
                     model.pictures[shot.key].map { Image(uiImage: $0) }
                 }
                 .navigationTitle(item.title)

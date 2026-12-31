@@ -6,6 +6,8 @@ import SwiftUI
 /// What the Mac last left in iCloud.
 @MainActor @Observable
 final class Model {
+    let feedback = FeedbackBox()
+    var canSendFeedback = false
     enum Reach { case looking, fine, noMac, noAccount, offline }
 
     private(set) var work: [Work] = []
@@ -106,7 +108,9 @@ final class Model {
                     pictures[shot.key] = renderer.uiImage
                 }
                 task.simulator = "Air · iPhone 18 Pro · iOS 27.3"
-                task.screenshots = shots
+                task.screenshots = shots.map { var shot = $0; shot.origin = "air"; return shot }
+                sample.feedbackReceipts = [:]
+                feedback.deliver = { _ in .queued }
                 sample.work = [task]
                 reach = .fine
             }
@@ -118,6 +122,13 @@ final class Model {
             return
         }
         #endif
+        feedback.open(URL.applicationSupportDirectory.appending(path: "Feedback/queue"))
+        feedback.deliver = { [cloud] packet in
+            do {
+                try await cloud.leave(Letter(packet.name, JSONEncoder().encode(packet)))
+                return .uploaded
+            } catch { return .pending }
+        }
         if !restoredTask {
             restoredTask = true
             if let data = UserDefaults.standard.data(forKey: "isolated.request"),
@@ -131,6 +142,7 @@ final class Model {
         async let telling: Void = keepTelling()
         while !Task.isCancelled {
             await look()
+            await feedback.flush()
             refresh()
             try? await Task.sleep(for: .seconds(sending == nil && modeRequest == nil ? 3 : 1))
         }
@@ -253,6 +265,8 @@ final class Model {
     private var timeout: Task<Void, Never>?
 
     func receive(_ desk: Desk) {
+        canSendFeedback = desk.feedbackReceipts != nil
+        feedback.acknowledge(desk.feedbackReceipts ?? [:])
         self.desk = desk
         if let pending = checkpoint, let reply = desk.checkpointReplies?.first(where: { $0.request == pending.id }),
            pending.id == reply.request, reply.session == pending.session,
