@@ -420,7 +420,6 @@ extension PauseTests {
             add(shot)
             refresh.tap()
             XCTAssertTrue(refresh.waitForNonExistence(timeout: 4))
-            app.swipeDown()
         }
         let submit = app.buttons["task-continue"]
         XCTAssertFalse(app.switches["task-stopped"].exists)
