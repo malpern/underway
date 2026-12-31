@@ -96,36 +96,35 @@ about every two minutes. A waiting task close to reset may stay quiet.
 Keep working or wait for reset to dismiss that offer. To turn off automatic
 preparation, run `herd handoff automatic off` on the Mac.
 
-On iPhone, choose **Review conversation**, check the request and any other
-excerpts to share, then **Continue** and **Open conversation**. Return via
-**Handoff conversations** in the menu. The Mac retains the new Underway
-conversation for seven days after the last reply. It needs to be online.
-Replies use the chosen provider without tools. They cannot edit the checkout.
-The original desktop chat stays intact. A new chat is also optional when
-authorizing a whole task. If interrupted, reopen and check the latest reply
-before sending another message.
+On iPhone, tap **Handoff** or a low-capacity offer to review the entire
+task privately over iCloud. No provider receives anything until you approve.
+To chat without edits, use **More options (…) → Conversation only**.
+Choose the excerpts, then **Start chat** and **Open conversation**.
+Return via **Handoff conversations** in the menu. The Mac needs to be online
+and retains the chat for seven days after the last reply. The original
+desktop chat stays intact. If interrupted, check for a reply before retrying.
 
 While a Handoff offer is available or a task transfer is running, the Mac
 checks iCloud on its 15-second cycle even if a push notification is delayed.
 The original 45-second request deadline still applies.
 
-For eligible desktop conversations, open **Handoff → Review entire task**
-on iPhone. Choose the registered personal project if asked. Check both
+For eligible desktop conversations, choose the registered personal project if asked. Check both
 accounts and the branch. Review the included filenames and exclude anything
 sensitive. Choose at least one request. Stop the original agent and check for
 unsaved changes, other writers and pending operations. Keep them stopped.
-Tap **Continue** and confirm **Hand off task** once.
+Tap **Hand off to Codex** or **Hand off to Claude** once. This grants edits immediately.
 
 The destination can inspect included files and change source and tests,
 including new files in included folders, without further approval. It works
 for up to 12 steps, ten minutes and 64 changed files. Extra usage may apply.
 It cannot run commands, tests or deployments. The original conversation
-remains available. This mode uses isolated calls without a new chat link.
+remains available. Leave **Save a follow-up chat** on to keep the result. Follow-ups cannot edit files.
 **Stop handoff** asks the Mac to stop at the next safe check. Wait for
 confirmation. Already applied changes remain. Check the checkout after any
 interruption and run tests before resuming.
 
-For a single draft instead, **Review handoff** on iPhone separately
+For a single draft, choose **More options (…) → Draft or local recovery**.
+**Review draft** separately
 requests a private preview over iCloud. Verify the project and both personal
 accounts. Choose a request and any other safe excerpts to share, then tap
 **Request draft** for one tool-free response. You can include a small changed file
@@ -150,7 +149,7 @@ available** on the phone. Only the two **Demo** tasks have a simulated source
 at 5%. Their sources are already stopped. Review the destination and request
 before approving. Replies and edits use real subscription capacity and any
 configured extra usage. When the title says **Paid extra usage**, Claude’s
-percentage is the remaining paid allowance. **Review entire task** limits edits to the disposable
+percentage is the remaining paid allowance. Task handoff limits edits to the disposable
 checkout. Enable the conversation option to keep talking after the edit.
 Use `scripts/handoff-rehearsal stop` on the Mac to remove the demo rows.
 
