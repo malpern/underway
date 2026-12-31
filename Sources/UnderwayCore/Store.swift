@@ -11,6 +11,7 @@ public struct Store: Sendable {
     }
 
     public let folder: URL
+    var origin = "mini"
     var reportingSession: String?
     let now: @Sendable () -> Date
 

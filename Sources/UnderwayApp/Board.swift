@@ -6,6 +6,7 @@ import SwiftUI
 /// What the island shows, and whether it is open.
 @MainActor @Observable
 final class Board {
+    let feedback = FeedbackBox()
     private(set) var work: [Work] = []
     private(set) var inbox = Inbox()
     private(set) var undo: [Dismissal]?

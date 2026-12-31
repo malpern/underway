@@ -643,3 +643,36 @@ private actor SlowMail: Mailbox {
     await restarted.pending?.value
     #expect(await mail.ids.isEmpty)
 }
+
+@MainActor @Test func feedbackMailboxRetriesLocalFailureAndOnlySharesReceipt() async throws {
+    let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = Store(folder: home.appending(path: "work")), mail = FakeMail()
+    try store.start("Demo")
+    let board = Board(store: store, tell: { _ in })
+    let link = PhoneLink(.init(team: "T", topic: "t"), board: board, store: store, mail: mail)
+    let blocker = home.appending(path: "outbox")
+    try Data().write(to: blocker)
+    board.feedback.open(blocker.appending(path: "queue"))
+    let packet = Feedback(task: "demo", session: "codex:" + UUID().uuidString, shot: UUID(),
+                          mark: nil, note: "Private note", audio: Data(repeating: 1, count: 380000))
+    var calls = 0
+    board.feedback.deliver = { item in
+        calls += 1
+        #expect(item.audio == packet.audio)
+        return .queued
+    }
+    try await mail.drop(packet.name, packet)
+    await link.look()
+    #expect(await mail.removed.isEmpty)
+    try FileManager.default.removeItem(at: blocker)
+    await link.look()
+    await board.feedback.flush()
+    #expect(await mail.removed == [packet.name])
+    try await mail.drop(packet.name, packet)
+    await link.look()
+    let desk = try #require(await mail.left[Letter.desk]?.read(Desk.self))
+    #expect(desk.feedbackReceipts == [packet.id.uuidString: "queued"])
+    #expect(try JSONEncoder().encode(desk).count < 10000)
+    #expect(calls == 1)
+}

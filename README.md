@@ -201,3 +201,9 @@ When Little Herd assigns a simulator, the active task shows the Mac, device
 and runtime. The label follows reassignment and disappears on release. The
 Mac reads the local assignment record and shares only the display label
 with the phone. No test, notification or Lock Screen change is triggered.
+
+### Screenshot feedback
+
+In **See Result**, choose **Feedback** on a new screenshot reported by a linked agent. Tap a point or drag a box, then add text, a voice note of up to one minute, or both. You can skip the mark, play or remove audio, or cancel. Send queues immediately for the conversation shown. A queued message hasn't necessarily been read. A closed conversation may need reopening. Older screenshots without an originating machine remain viewable.
+
+The iPhone uses the private encrypted mailbox. The Mac checks the task, screenshot and conversation and draws the mark on a copy. Install scripts/underway-feedback in ~/.local/bin on the Mac and each trusted agent host. The reporting command accepts UNDERWAY_ORIGIN set to mini (local default), air or linux (SSH aliases). Codex needs the queue command. For Claude Code, run underway-feedback install-hook with an existing settings file and start a new session. Feedback is picked up at the next tool result, stop or prompt. Voice notes include the recording and a best-effort local English transcript when Whisper is installed under ~/.pyenv/versions with the base model already cached. Feedback files live under ~/.local/state/underway-feedback on the agent host and remain there until removed.

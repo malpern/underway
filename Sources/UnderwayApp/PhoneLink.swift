@@ -46,6 +46,7 @@ final class PhoneLink {
     /// The phone's last address that Apple turned down. The phone may say it again.
     private var refused: String?
     private let permissions = ThreadPermissions(control: CodexControl())
+    private var pendingFeedback: [String: Letter] = [:]
     private var pendingChanges: [String: [Dismissal]] = [:]
     private var pendingDismissals: [String: Work.Block] = [:]
     private var shared: Desk?
@@ -80,7 +81,7 @@ final class PhoneLink {
 
     func start() {
         Task { [weak self, board] in
-            for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity) }) {
+            for await _ in Observations({ (board.displayed, board.inbox, board.lowCapacity, board.feedback.receipts) }) {
                 self?.send()
                 await self?.share()
                 // A burst of news is left once, not line by line.
@@ -164,6 +165,7 @@ final class PhoneLink {
                 await flushEdits()
                 let now = Date(), letters = try await mail.news()
                 for letter in letters {
+                    if letter.name.hasPrefix("feedback-") { pendingFeedback[letter.name] = letter }
                     gallery.observe(letter)
                     hear(letter, now)
                     if let change = letter.change { pendingChanges[letter.name] = [change] }
@@ -175,6 +177,12 @@ final class PhoneLink {
                 if !pendingChanges.isEmpty {
                     try board.apply(pendingChanges.values.flatMap { $0 })
                     consumed.append(contentsOf: pendingChanges.keys)
+                }
+                for letter in pendingFeedback.values {
+                    if let packet = letter.read(Feedback.self), packet.name == letter.name, packet.valid,
+                       (-60...86400).contains(now.timeIntervalSince(packet.issued)),
+                       !board.feedback.accept(packet) { continue }
+                    consumed.append(letter.name)
                 }
                 for letter in letters where letter.name.hasPrefix("mode-") {
                     await permissions.handle(letter, local: board.localCodex)
@@ -248,7 +256,7 @@ final class PhoneLink {
                 if !pendingDismissals.isEmpty { board.reload() }
                 try await mail.remove(consumed)
                 for name in expired { cleanup[name] = nil }
-                for name in consumed { pendingDismissals[name] = nil; pendingChanges[name] = nil }
+                for name in consumed { pendingFeedback[name] = nil; pendingDismissals[name] = nil; pendingChanges[name] = nil }
                 lookedAt = now
             } catch { phoneLog.error("iCloud can\'t be read: \(error, privacy: .public)") }
         } while lookAgain
@@ -276,6 +284,7 @@ final class PhoneLink {
     /// Leaves the work where the phone's app can read it.
     private func share() async {
         var desk = Desk(key: seal.text, work: board.phoneWork, isHidden: phone.isHidden(at: Date()), isPartial: board.isPartial ? true : nil)
+        desk.feedbackReceipts = board.feedback.receipts
         desk.taskTimings = try? store.taskTimings()
         desk.handoffDurations = store.handoffDurations()
         desk.inbox = board.inbox

@@ -4,6 +4,9 @@ import UnderwayCore
 #endif
 
 struct ResultGallery: View {
+    let work: Work
+    let feedback: FeedbackBox?
+    @State private var editing: UUID?
     let shots: [Work.Screenshot]
     #if os(iOS)
     let recover: (Work.Screenshot) async -> Void
@@ -16,6 +19,16 @@ struct ResultGallery: View {
         if let first = shots.first {
             let current = selected.flatMap { id in shots.first { $0.id == id } } ?? first
             let index = shots.firstIndex(of: current) ?? 0
+            if let editing, let shot = shots.first(where: { $0.id == editing }),
+               let feedback, let image = image(shot), let session = work.session,
+               let target = Feedback.destination(session) {
+                FeedbackEditor(item: image, target: target) { mark, note, audio in
+                    let packet = Feedback(task: work.id, session: session, shot: shot.id, mark: mark, note: note, audio: audio)
+                    guard feedback.accept(packet) else { return false }
+                    self.editing = nil
+                    return true
+                } cancel: { self.editing = nil }
+            } else {
             VStack(spacing: 12) {
                 #if os(iOS)
                 TabView(selection: Binding(get: { current.id }, set: { selected = $0 })) {
@@ -47,6 +60,14 @@ struct ResultGallery: View {
                     .keyboardShortcut(.rightArrow, modifiers: [])
                     #endif
                 }.buttonStyle(.plain)
+                if let feedback, current.origin != nil, Feedback.destination(work.session) != nil, image(current) != nil {
+                    Button { selected = current.id; editing = current.id } label: {
+                        Label("Feedback", systemImage: "pencil.tip")
+                    }.buttonStyle(.bordered)
+                    if let status = feedback.status(current.id) {
+                        Text(status).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 if shots.count > 1 {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
@@ -79,6 +100,7 @@ struct ResultGallery: View {
             }
             .padding(.vertical, 12)
             .onAppear { if selected == nil { selected = first.id } }
+            }
         } else {
             ContentUnavailableView("Result no longer available", systemImage: "photo")
         }
@@ -144,7 +166,7 @@ private struct MacGallery: View {
     let board: Board
     var body: some View {
         let shots = item.currentGallery(in: board.work)
-        ResultGallery(shots: shots) { shot in
+        ResultGallery(work: item, feedback: board.feedback, shots: shots) { shot in
             NSImage(contentsOf: board.resultFile(shot)).map { Image(nsImage: $0) }
         }
     }
